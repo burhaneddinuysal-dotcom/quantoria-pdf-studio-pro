@@ -1,0 +1,22 @@
+QUANTORIA PDF STUDIO - UST MENU SADELESTIRME
+
+Amac: Ana menudeki iki basligi kaldirmak:
+ - Quantoria Akilli Metin
+ - Metin ve Sag Tik Araclari
+
+Korunanlar:
+ - PDF uzerinde sag tikla acilan menu (tum araclar)
+ - Akilli duzeltme, yazim denetimi, ceviri, DOI / kaynak kontrolu
+ - Bicimlendirmeyle kopyala, not, yer imi, baglanti olusturma
+ - Diger tum ust menuler, klavye kisayollari ve PDF islevleri
+
+KURULUM:
+ 1) Programi kapatin.
+ 2) Bu ZIP'in uc dosyasini (UST_MENUYU_SADELESTIR.py, UYGULA.bat,
+    OKU_BENI.txt) mevcut Quantoria PDF Studio Pro klasorune kopyalayin.
+ 3) UYGULA.bat dosyasini calistirin.
+ 4) BASLAT.bat dosyasi ile programi acin.
+
+Mevcut main.py dosyasi otomatik olarak yedeklenir. main.py'nin tamami
+baska bir surumle degistirilmez; sadece ust menuler cikarilir.
+Sorun olursa 'main.py.menu_yedek_...' dosyasini main.py adi ile geri koyun.

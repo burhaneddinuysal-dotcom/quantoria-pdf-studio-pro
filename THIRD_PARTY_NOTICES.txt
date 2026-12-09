@@ -1,0 +1,93 @@
+================================================================================
+Quantoria PDF Studio Pro — Third-Party Software Notices & License Information
+================================================================================
+
+Quantoria PDF Studio Pro is an independent desktop PDF application compatible
+with ISO 32000 and ISO 19005-2 (PDF/A-2b) standards. It is not affiliated with,
+sponsored by, or endorsed by any third-party PDF software vendor.
+
+This notice summarizes the open-source and bundled components used by the
+application along with their applicable license terms.
+
+
+1. Permissive & Weak-Copyleft Runtime Components
+--------------------------------------------------------------------------------
+* PySide6 / shiboken6 / Qt for Python (LGPL-3.0-only)
+  - Dynamically linked via shared libraries in the application `--onedir`
+    bundle (`_internal/PySide6` and `_internal/shiboken6`).
+  - Under GNU Lesser General Public License v3.0 (LGPL-3.0), end users may
+    inspect, debug, and replace the bundled PySide6 / Qt shared libraries with
+    ABI-compatible versions. Upstream source code is available at:
+    https://download.qt.io/official_releases/QtForPython/
+
+* edge-tts (LGPL-3.0-only)
+  - Optional online neural text-to-speech client; dynamically imported and
+    replaceable inside the `--onedir` Python library directory under LGPL-3.0
+    terms. Upstream source: https://github.com/rany2/edge-tts
+
+* pdf2docx 0.5.x (MIT License, Copyright (c) 2026 Artifex Software, Inc.)
+  - Layout-editable DOCX conversion library (depends on PyMuPDF at runtime).
+
+* pypdfium2 & Google PDFium (Apache-2.0 / BSD-3-Clause)
+  - Core page rendering, text coordinate extraction, and PDF inspection engine.
+
+* pypdf (BSD-3-Clause)
+  - Pure-Python PDF page manipulation, AES-256 encryption, merging, and
+    outline generation.
+
+* ReportLab (BSD License)
+  - Overlay vector/watermark rendering and visual comparison PDF export.
+
+* pyHanko & pyhanko-certvalidator (MIT License)
+  - PAdES-B / PAdES-T cryptographic PDF signing and verification engine.
+
+* cryptography (Apache-2.0 OR BSD-3-Clause)
+  - Cryptographic primitives (Ed25519 license verification, X.509, PKCS#12).
+
+* Pillow & NumPy (HPND/MIT-CMU & BSD-3-Clause)
+  - Raster image handling and pixel-diff array operations.
+
+* Office, Data, XML, Translation & Windows Runtime Utilities
+  - python-docx, python-pptx, openpyxl, fonttools, langdetect, deep-translator,
+    pefile, pydantic, PyYAML, winrt-runtime, winrt-Windows.* (MIT)
+  - lxml, xlsxwriter (BSD-3-Clause / BSD-2-Clause)
+  - aiohttp, requests, opencv-python-headless, tzdata (Apache-2.0 / MIT)
+  - certifi (MPL-2.0)
+
+* DejaVu Fonts (Bitstream Vera / Arev Fonts License)
+  - Full license text included at: assets/DEJAVU_LICENSE.txt
+
+* Tesseract OCR fast traineddata models (Apache-2.0)
+  - Included at: assets/tessdata/ (eng.traineddata, tur.traineddata)
+  - Full license text included at: assets/tessdata/LICENSE
+
+* Quantoria Original Vector Icons (CC0-1.0 / Quantoria Studio)
+  - Section badges (original_icons.py) and toolbar/menu glyphs (ui_theme.py)
+  - Details included at: ICONS_LICENSE.md
+
+
+2. Open-Source & Copyleft Distribution (GNU AGPL-3.0-or-later)
+--------------------------------------------------------------------------------
+Quantoria PDF Studio Pro is free/open-source software licensed under the
+GNU Affero General Public License v3.0 or later (AGPL-3.0-only / AGPL-3.0-or-later).
+The full verbatim license text is included in the `LICENSE` file in this directory.
+
+* Program License & Warranty Disclaimer (AGPL-3.0 Sections 4, 5 & 15-16)
+  - Copyright (C) 2026 Quantoria Labs.
+  - This program is distributed WITHOUT ANY WARRANTY; without even the implied
+    warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See `LICENSE`.
+  - Under AGPL-3.0, any recipient may inspect, copy, modify, and redistribute
+    the Corresponding Source under the same license terms.
+  - Public Corresponding Source Repository: publish via GitHub/GitLab and record
+    its verified URL using `store\UPDATE_RELEASE_EVIDENCE.bat --agpl-repo-url`.
+
+* PyMuPDF / MuPDF (GNU AGPL-3.0)
+  - Included under GNU AGPLv3 (`agpl_compliant_distribution`), compatible with
+    Quantoria PDF Studio Pro's overall AGPL-3.0-or-later license.
+  - Phase 1 modularized files (`visual_diff.py`, `document_insights.py`,
+    `page_placement.py`, `signature_vault.py`, `workspace_tools_dialogs.py`)
+    remain cleanly separated on Apache-2.0/BSD components.
+
+* argostranslate & transitive `minisbd` (AGPL-3.0)
+  - Kept excluded from the default PyInstaller / MSIX installer bundle via
+    `QuantoriaPDFStudio.spec` (`excludes`) to keep installer size compact.

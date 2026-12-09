@@ -1,0 +1,17 @@
+QUANTORIA PDF STUDIO - AYNI DOSYAYA KAYDETME YAMASI
+
+1. main.py ve inplace_save.py dosyalarini mevcut Quantoria klasorune kopyalayin.
+2. main.py dosyasini degistirmeden once yedekleyin.
+3. Programi BASLAT.bat ile acin.
+4. Bir PDF'de kelime duzeltin veya silin. 'Farkli Kaydet' penceresi acilmaz;
+   mevcut PDF ayni adla ayni klasorde guncellenir.
+5. Bir PDF'yi farkli bir adla korumak isterseniz onceden Windows Dosya
+   Gezgini'nde kopyasini olusturun.
+
+Not: Birleştirme, görsellerden PDF ve parola korumali kopya olusturma yeni
+belge islemleri oldugundan bunlarda cikti konumu sorulur.
+PDF bolme, TXT/PNG disa aktarma da yeni dosyalar uretir.
+Ayni PDF kaynak dosyasi diger programlarda aciksa Windows kilidi nedeniyle
+ustune kaydetme basarisiz olabilir. Bu durumda orijinal korunur.
+TXT ve PNG disari aktarma farkli kayit islemleri olarak kalir.
+TXT dosya ve PNG resimler kaynak PDF'nin uzerine yazilamaz.

@@ -1,0 +1,26 @@
+QUANTORIA PDF STUDIO — ÇEVİRİ MOTORU 1.4 ONARIM YAMASI
+
+1) Quantoria PDF Studio'yu kapatın.
+2) Mevcut main.py dosyanızın yedeğini alın.
+3) Bu ZIP'teki main.py, translation_engine.py, install_argos_model.py ve
+   CEVRIMDISI_MODEL_KUR.bat dosyalarını aynı proje köküne kopyalayın:
+   I:\Drive'ım\Quantoria PDF Studio Pro
+4) BASLAT.bat ile programı açın.
+5) PDF'de metin seç > sağ tık > Seçili metni çevir.
+6) Kaynak dil / hedef dil / sağlayıcı seçin.
+
+Önce MyMemory ile bir cümle deneyebilirsiniz. İnternet bağlantısı gerekir,
+hizmet kullanım limiti veya ağ engeli nedeniyle başarısız olabilir.
+
+GİZLİ BELGELER: Çevrim dışı Argos Translate'i kullanın. Proje klasöründe
+CEVRIMDISI_MODEL_KUR.bat dosyasını çalıştırıp İngilizce → Türkçe modelini
+indirmeniz gerekir (ilk kurulum internet ve disk alanı kullanır). Model
+kurulduktan sonra çeviri yerel yapılır. Model indirmesi ağda engellenebilir.
+
+Mevcut smart_tools.py dosyanız bu yamada değiştirilmez.
+Arayüzdeki mevcut diğer özellikler korunacak şekilde son Workspace 1.3
+main.py temel alınmıştır. Eğer sonraki bir özel main.py yamanız varsa önce
+yedekleyin; yeni main.py o özelleştirmeyi içermeyebilir.
+
+Testler: bağlantı yapılmadan sahte yanıtlarla test edilmiştir.
+CANLI sunuculara erişim ve Windows UI testi bu ortamda yapılamadı.

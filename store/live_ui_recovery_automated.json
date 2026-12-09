@@ -1,0 +1,28 @@
+{
+  "timestamp_utc": "2026-12-05T23:40:11.368138+00:00",
+  "platform": "Windows-10-10.0.26300-SP0",
+  "mode": "automated_only",
+  "exe_path": "I:\\Drive'ım\\Quantoria PDF Studio Pro\\dist\\QuantoriaPDFStudio\\QuantoriaPDFStudio.exe",
+  "automated_checks": {
+    "protected_replace_crash_recovery": {
+      "status": "pass",
+      "details": "Orijinal SHA-256 korundu ve .quantoria-recovery yedegi birakildi."
+    },
+    "protected_replace_success_cleanup": {
+      "status": "pass",
+      "details": "Basarili kayit sonrasi kurtarma kopyasi temizlendi ve 3 sayfa dogrulandi."
+    },
+    "session_persistence_without_passwords": {
+      "status": "pass",
+      "details": "2 sekme ve aktif indeks izole ayarlara parolasiz kaydedildi/yuklendi."
+    },
+    "packaged_exe_and_manifest": {
+      "status": "pass",
+      "details": "EXE (22278409 B) gomulu PerMonitorV2 + asInvoker manifesti dogrulandi."
+    }
+  },
+  "automated_passed": true,
+  "interactive_checks": [],
+  "interactive_passed": false,
+  "overall_passed": true
+}

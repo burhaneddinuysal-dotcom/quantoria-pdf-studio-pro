@@ -1,0 +1,23 @@
+[
+  {
+    "pages": 500,
+    "seconds": 0.3565,
+    "python_peak_mib": 1.708,
+    "output_pages": 3,
+    "source_bytes": 62115
+  },
+  {
+    "pages": 1000,
+    "seconds": 0.5291,
+    "python_peak_mib": 2.858,
+    "output_pages": 3,
+    "source_bytes": 124127
+  },
+  {
+    "pages": 2000,
+    "seconds": 0.9291,
+    "python_peak_mib": 5.694,
+    "output_pages": 3,
+    "source_bytes": 250127
+  }
+]

@@ -1,0 +1,38 @@
+QUANTORIA PDF STUDIO PROFESSIONAL — SAYFA YONETIMI YAMASI
+
+Bu yama onceki 'ayni dosyaya kaydet' guncellemesi uzerine hazirlanmistir.
+
+KURULUM
+1. Programi tamamen kapatin.
+2. I:\Drive'im\Quantoria PDF Studio Pro klasorunu yedekleyin.
+3. main.py ve page_tools.py dosyalarini bu klasore kopyalayin.
+4. Dosyalardan main.py icin 'uzerine yaz' secenegini onaylayin.
+5. Daha onceki inplace_save.py ve pdf_core.py dosyalariniz yerinde kalmali.
+6. BASLAT.bat ile programi acin.
+
+YENI ARACLAR
+- Ana arac cubugu: '+ Sayfa ekle', 'PDF'den ekle', '- Sayfa sil'
+- Menu > Sayfalar > Bos sayfa ekle
+- Menu > Sayfalar > Baska PDF'den sayfa ekle
+- Menu > Sayfalar > Sayfalari cogalt
+- Menu > Sayfalar > Sayfalari tasi
+- Menu > Sayfalar > Sayfalari sil
+- Menu > Sayfalar > Sayfalari sirala (sol panel)
+- Menu > Sayfalar > Secilen sayfalari yeni PDF'ye cikar
+- Menu > Sayfalar > Sayfalari dondur
+
+KAYIT
+Sayfa ekleme / silme / cogaltma / tasima / siralama islemleri mevcut
+PDF'yi ayni adla ve konumda degistirir. Islem once gecici PDF'ye
+olusturulur ve dogrulandiktan sonra kaynakla degistirilir.
+'Secilen sayfalari yeni PDF'ye cikar' yeni PDF olusturur, asil PDF degismez.
+
+Sinirlamalar: belge ust duzey form yapilari / imzalar / icerik baglantilari
+bazi PDF'lerde sayfa degisimiyle etkilenebilir. Dijital imzali belgeler
+modifiye edildiginde imzalar gecersiz olabilir. Onemli dosyalari yedekleyin.
+
+TEST
+python test_page_tools.py
+
+Yerel testler: mevcut paketin 30 testi + ek 1 test (11 senaryo) = 31 test gecti.
+Windows grafik arayuzu bu ortamda calistirilip dogrulanmadi.

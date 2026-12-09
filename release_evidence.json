@@ -1,0 +1,36 @@
+{
+  "chosen_distribution_strategy": "agpl_open_source",
+  "pymupdf_distribution_basis": "pending_source_publish",
+  "dependency_license_review": {
+    "status": "pending",
+    "evidence": "AGPL-3.0-or-later acik kaynak gecisi hazir: kok dizinde tam GNU AGPLv3 LICENSE olusturuldu ve QuantoriaPDFStudio.spec + THIRD_PARTY_NOTICES.txt + uygulama ici yardim metinlerine islendi; pdf2docx=MIT, PySide6 & edge-tts=LGPL-3.0 dinamik --onedir, minisbd/argostranslate excludes ile haric. Kamuya acik kaynak kod deposu (GitHub/GitLab) yayinlanip store\\UPDATE_RELEASE_EVIDENCE.bat --agpl-repo-url ile kaydedilmesi bekleniyor."
+  },
+  "privacy_review": {
+    "status": "pass",
+    "evidence": "2026-12-05: İki dilli gizlilik politikası yayınlandı (https://sites.google.com/view/quantoria-labs/quantoria-pdf-studio-pro); yerel/çevrimiçi onay veri akışları doğrulandı."
+  },
+  "ai_validation_or_excluded": {
+    "status": "pass",
+    "evidence": "2026-12-05: Kapsam dışı / sezgisel sınır beyanı: v1.0 sürümünde AI iz analizi yalnızca yerel sezgisel ön inceleme aracıdır; kesin yazarlık tespiti veya bilimsel kalibrasyon iddiası taşımaz."
+  },
+  "full_test_suite": {
+    "status": "pass",
+    "evidence": "2026-12-06: QT_QPA_PLATFORM=offscreen altinda pytest -o faulthandler_timeout=30 -q -> 388 passed in 122.26s (exit 0); APA 7 tablo, cok sayfali secim, Ctrl+K, anlik ceviri popover, sepya/gece okuma, toast, kaynakca/alinti, calisma oturumlari ve 8-dil testleri dahil."
+  },
+  "windows_ui_and_recovery": {
+    "status": "pending",
+    "evidence": "2026-12-05: Otomatik protected_replace SHA-256 kurtarma/temizlik, parolasiz oturum geri yukleme ve paketlenmis EXE PerMonitorV2 manifest kontrolu gecti (store/live_ui_recovery_automated.json). Canli etkilesimli Windows masaustu oturumu bekleniyor (store\\RUN_LIVE_UI_RECOVERY_CHECK.bat)."
+  },
+  "msix_purchase_trial_and_restore": {
+    "status": "pending",
+    "evidence": "Imzali MSIX uzerinde gercek Microsoft Store 15 gunluk deneme, satin alma ve geri yukleme akisi henuz test edilmedi."
+  },
+  "wack": {
+    "status": "pending",
+    "evidence": "2026-12-05 15:26:33: PerMonitorV2 manifestli TEST_ONLY MSIX uzerinde appcert.exe -> OVERALL_RESULT: PASS (23 PASS, DPIAwarenessValidation: PASS). Partner Center nihai imzali release MSIX uzerinde tekrarlanacak."
+  },
+  "partner_center_identity_and_privacy_url": {
+    "status": "pass",
+    "evidence": "2026-12-05: Partner Center Identity=QuantoriaLabs.QuantoriaPDFStudioPro, Publisher=CN=EE9ABCD7-7741-4245-87AB-9DD8EB3F9F70, PublisherDisplayName=Quantoria Labs; gizlilik URL doğrulandı."
+  }
+}

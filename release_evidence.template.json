@@ -1,0 +1,12 @@
+{
+  "chosen_distribution_strategy": "agpl_open_source",
+  "pymupdf_distribution_basis": "pending_source_publish",
+  "dependency_license_review": {"status": "pending", "evidence": ""},
+  "privacy_review": {"status": "pending", "evidence": ""},
+  "ai_validation_or_excluded": {"status": "pending", "evidence": ""},
+  "full_test_suite": {"status": "pending", "evidence": ""},
+  "windows_ui_and_recovery": {"status": "pending", "evidence": ""},
+  "msix_purchase_trial_and_restore": {"status": "pending", "evidence": ""},
+  "wack": {"status": "pending", "evidence": ""},
+  "partner_center_identity_and_privacy_url": {"status": "pending", "evidence": ""}
+}

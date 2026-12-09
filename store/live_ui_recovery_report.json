@@ -1,0 +1,59 @@
+{
+  "timestamp_utc": "2026-12-05T15:45:49.692454+00:00",
+  "platform": "Windows-10-10.0.26300-SP0",
+  "mode": "live_interactive",
+  "exe_path": "I:\\Drive'ım\\Quantoria PDF Studio Pro\\dist\\QuantoriaPDFStudio\\QuantoriaPDFStudio.exe",
+  "automated_checks": {
+    "protected_replace_crash_recovery": {
+      "status": "pass",
+      "details": "Orijinal SHA-256 korundu ve .quantoria-recovery yedegi birakildi."
+    },
+    "protected_replace_success_cleanup": {
+      "status": "pass",
+      "details": "Basarili kayit sonrasi kurtarma kopyasi temizlendi ve 3 sayfa dogrulandi."
+    },
+    "session_persistence_without_passwords": {
+      "status": "pass",
+      "details": "2 sekme ve aktif indeks izole ayarlara parolasiz kaydedildi/yuklendi."
+    },
+    "packaged_exe_and_manifest": {
+      "status": "pass",
+      "details": "EXE (21815496 B) gomulu PerMonitorV2 + asInvoker manifesti dogrulandi."
+    }
+  },
+  "automated_passed": true,
+  "interactive_checks": [
+    {
+      "key": "multi_page_view_and_copy",
+      "label": "Çok sayfalı PDF açma, kaydırma, yakınlaştırma ve metin seçimi/kopyalama",
+      "status": "pass"
+    },
+    {
+      "key": "edit_highlight_and_redact",
+      "label": "Tek satır metin düzenleme / vurgu ve kalıcı karartma (redaksiyon)",
+      "status": "pass"
+    },
+    {
+      "key": "encrypt_or_sign_save",
+      "label": "AES-256 şifreleme veya PFX/P12 imzalama ve kaydetme",
+      "status": "pass"
+    },
+    {
+      "key": "tts_and_language_switch",
+      "label": "Yerel sesli okuma (TTS) ve TR <-> EN arayüz dil geçişi (donma olmadan)",
+      "status": "pass"
+    },
+    {
+      "key": "session_restore_reopen",
+      "label": "Uygulamayı kapatıp yeniden açmada son oturum (sekme) geri yükleme",
+      "status": "pass"
+    },
+    {
+      "key": "reopen_saved_no_crash",
+      "label": "Değişiklik kaydı sonrası dosyanın hatasız açılması ve çökme olmaması",
+      "status": "pass"
+    }
+  ],
+  "interactive_passed": true,
+  "overall_passed": true
+}

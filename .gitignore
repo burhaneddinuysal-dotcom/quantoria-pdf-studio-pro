@@ -1,0 +1,20 @@
+# Python & virtual environments
+.venv/
+.venv-*/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Build & packaging artifacts
+build/
+dist/
+*.log
+
+# Local exports & temp files
+exports/
+.quantoria-*
+*.menu_yedek_*
+*.bak
+*.previous_*
+desktop.ini

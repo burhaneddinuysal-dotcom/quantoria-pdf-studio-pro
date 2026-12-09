@@ -1,0 +1,6 @@
+path,label,group,language
+../bagimsiz_test_seti/insan_akademik_tr_01.pdf,human,yazar_tr_01,tr
+../bagimsiz_test_seti/insan_rapor_en_01.pdf,human,author_en_01,en
+../bagimsiz_test_seti/yapay_zeka_tr_01.pdf,ai,model_a_tr,tr
+../bagimsiz_test_seti/yapay_zeka_en_01.pdf,ai,model_b_en,en
+../bagimsiz_test_seti/karma_duzenleme_tr_01.pdf,hybrid,karma_01,tr
