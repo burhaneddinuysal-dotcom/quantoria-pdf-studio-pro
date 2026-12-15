@@ -1,9 +1,9 @@
 {
   "chosen_distribution_strategy": "agpl_open_source",
-  "pymupdf_distribution_basis": "pending_source_publish",
+  "pymupdf_distribution_basis": "agpl_compliant_distribution",
   "dependency_license_review": {
-    "status": "pending",
-    "evidence": "AGPL-3.0-or-later acik kaynak gecisi hazir: kok dizinde tam GNU AGPLv3 LICENSE olusturuldu ve QuantoriaPDFStudio.spec + THIRD_PARTY_NOTICES.txt + uygulama ici yardim metinlerine islendi; pdf2docx=MIT, PySide6 & edge-tts=LGPL-3.0 dinamik --onedir, minisbd/argostranslate excludes ile haric. Kamuya acik kaynak kod deposu (GitHub/GitLab) yayinlanip store\\UPDATE_RELEASE_EVIDENCE.bat --agpl-repo-url ile kaydedilmesi bekleniyor."
+    "status": "pass",
+    "evidence": "2026-12-15: GNU AGPL-3.0-or-later açık kaynak dağıtımı doğrulandı (Kaynak kodu: https://github.com/burhaneddinuysal-dotcom/quantoria-pdf-studio-pro). PyMuPDF=AGPL-3.0, pdf2docx=MIT, PySide6 & edge-tts=LGPL-3.0 dinamik --onedir; LICENSE ve THIRD_PARTY_NOTICES.txt pakete dahil."
   },
   "privacy_review": {
     "status": "pass",

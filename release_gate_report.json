@@ -43,11 +43,9 @@
     "word_export.py"
   ],
   "blockers": [
-    "Kanıt eksik: dependency_license_review",
     "Kanıt eksik: windows_ui_and_recovery",
     "Kanıt eksik: msix_purchase_trial_and_restore",
-    "Kanıt eksik: wack",
-    "PyMuPDF/AGPL-3.0: kamuya açık kaynak kod deposu (--agpl-repo-url) ve LICENSE doğrulaması eksik."
+    "Kanıt eksik: wack"
   ],
   "installed_dependency_inventory": [
     {

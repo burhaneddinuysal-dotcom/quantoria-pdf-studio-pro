@@ -32,4 +32,4 @@ Windows 10 version 19041.0 or higher (x64) / Windows 11.
 - Support Email: `quantorialabs@gmail.com`
 
 **Independence & Open-Source License:**  
-Quantoria PDF Studio is independent open-source software licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)**, compatible with ISO 32000 and ISO 19005-2 (PDF/A-2b) standards, and is not affiliated with any third-party PDF vendor. Complete license notices and Corresponding Source access details are bundled with the application (`LICENSE` and `THIRD_PARTY_NOTICES.txt`).
+Quantoria PDF Studio is independent open-source software licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)**, compatible with ISO 32000 and ISO 19005-2 (PDF/A-2b) standards, and is not affiliated with any third-party PDF vendor. Complete Corresponding Source is available at `https://github.com/burhaneddinuysal-dotcom/quantoria-pdf-studio-pro`, and full license notices are bundled with the application (`LICENSE` and `THIRD_PARTY_NOTICES.txt`).

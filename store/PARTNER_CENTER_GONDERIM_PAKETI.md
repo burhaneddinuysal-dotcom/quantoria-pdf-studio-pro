@@ -108,7 +108,7 @@ Includes a 15-day time-limited free trial followed by a one-time purchase via Mi
 Important Notes:
 - Editable DOCX conversion and block text editing results depend on underlying PDF structure; legacy XFA and embedded PDF JavaScript execution are not supported.
 - Core PDF processing and offline Windows speech stay on your device; optional online features (Neural TTS, online translation, Crossref DOI lookup, HTTPS RFC 3161 TSA) require explicit user action and consent.
-- Independent open-source software compatible with ISO 32000 and ISO 19005-2 (PDF/A-2b) standards, licensed under GNU AGPL-3.0-or-later.
+- Independent open-source software compatible with ISO 32000 and ISO 19005-2 (PDF/A-2b) standards, licensed under GNU AGPL-3.0-or-later (source: https://github.com/burhaneddinuysal-dotcom/quantoria-pdf-studio-pro).
 ```
 
 **Product features** *(Partner Center'daki 8 madde kutusuna tek tek yapıştırın; her biri <= 200 karakter)*:
@@ -174,7 +174,7 @@ Deneme ve Satın Alma:
 Önemli Notlar ve Şeffaflık:
 - Düzenlenebilir DOCX aktarımı ve metin düzenleme sonuçları PDF yapısına göre değişebilir; eski XFA ve PDF içi JavaScript çalıştırılmaz.
 - Varsayılan belge işlemleri ve yerel Windows sesli okuma tamamen çevrimdışıdır; Neural TTS, çevrimiçi çeviri, Crossref DOI sorgusu ve HTTPS zaman damgası yalnızca kullanıcının açık işlemi ve onayıyla çalışır.
-- ISO 32000 ve ISO 19005-2 (PDF/A-2b) standartlarıyla uyumlu, GNU AGPL-3.0-or-later lisanslı bağımsız açık kaynak yazılımdır.
+- ISO 32000 ve ISO 19005-2 (PDF/A-2b) standartlarıyla uyumlu, GNU AGPL-3.0-or-later lisanslı bağımsız açık kaynak yazılımdır (kaynak kodu: https://github.com/burhaneddinuysal-dotcom/quantoria-pdf-studio-pro).
 ```
 
 **Product features** *(8 madde kutusu, her biri <= 200 karakter)*:

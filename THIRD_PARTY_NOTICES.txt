@@ -78,8 +78,8 @@ The full verbatim license text is included in the `LICENSE` file in this directo
     warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See `LICENSE`.
   - Under AGPL-3.0, any recipient may inspect, copy, modify, and redistribute
     the Corresponding Source under the same license terms.
-  - Public Corresponding Source Repository: publish via GitHub/GitLab and record
-    its verified URL using `store\UPDATE_RELEASE_EVIDENCE.bat --agpl-repo-url`.
+  - Public Corresponding Source Repository:
+    https://github.com/burhaneddinuysal-dotcom/quantoria-pdf-studio-pro
 
 * PyMuPDF / MuPDF (GNU AGPL-3.0)
   - Included under GNU AGPLv3 (`agpl_compliant_distribution`), compatible with

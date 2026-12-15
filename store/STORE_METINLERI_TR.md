@@ -29,6 +29,6 @@ Quantoria PDF Studio, Windows 10/11 için tasarlanmış bağımsız bir masaüst
 - Destek E-postası: `quantorialabs@gmail.com`
 
 **Marka bağımsızlığı ve açık kaynak lisansı:**  
-Quantoria PDF Studio, ISO 32000 ve ISO 19005-2 (PDF/A-2b) standartlarıyla uyumlu, **GNU Affero General Public License v3.0 veya sonrası (AGPL-3.0-or-later)** ile lisanslanmış bağımsız bir açık kaynak yazılımdır; üçüncü taraf PDF markalarıyla bağlantılı değildir. Tam lisans metni (`LICENSE`) ve kaynak kod erişim bilgileri uygulama paketi içinde yer alır.
+Quantoria PDF Studio, ISO 32000 ve ISO 19005-2 (PDF/A-2b) standartlarıyla uyumlu, **GNU Affero General Public License v3.0 veya sonrası (AGPL-3.0-or-later)** ile lisanslanmış bağımsız bir açık kaynak yazılımdır; üçüncü taraf PDF markalarıyla bağlantılı değildir. Kaynak kodu `https://github.com/burhaneddinuysal-dotcom/quantoria-pdf-studio-pro` adresinde yayımlanır; tam lisans metni (`LICENSE`) ve bildirimler uygulama paketi içinde yer alır.
 
 > Not: Partner Center başvurusu öncesinde gerçek imzalı MSIX üzerinde WACK (`store/RUN_WACK_TEST.ps1`) ve Store deneme/satın alma testleri tamamlanmalıdır.
