@@ -151,7 +151,7 @@
     },
     {
       "name": "cryptography",
-      "version": "49.0.0",
+      "version": "51.0.1",
       "license": "Apache-2.0 OR BSD-3-Clause"
     },
     {
@@ -341,7 +341,7 @@
     },
     {
       "name": "pillow",
-      "version": "12.3.0",
+      "version": "13.0.0",
       "license": "MIT-CMU"
     },
     {

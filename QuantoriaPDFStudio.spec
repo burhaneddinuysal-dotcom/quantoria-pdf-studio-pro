@@ -130,6 +130,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[
         'argostranslate',
+        'deep_translator',
         'minisbd',
         'torch',
         'spacy',

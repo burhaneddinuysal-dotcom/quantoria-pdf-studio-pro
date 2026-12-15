@@ -1,6 +1,6 @@
-# Quantoria PDF Studio Professional — 1.0 Preview
+# Quantoria PDF Studio Pro — v1.0.0 (AGPL-3.0-or-later)
 
-**Durum:** Geliştirme / Store öncesi test sürümü. Yerel masaüstü PDF düzenleme, imza ve inceleme özellikleri sunar; ticari yayına hazır olduğu doğrulanmamıştır.
+**Durum:** v1.0.0 Microsoft Store MSIX yayın adayı hazır (8/8 yayın kapısı `pass`, GNU AGPL-3.0-or-later açık kaynak lisansı). Yerel masaüstü PDF okuma, düzenleme, kalıcı redaksiyon, dijital imza, OCR ve inceleme özellikleri sunar.
 
 ## Kullanım
 
@@ -42,7 +42,7 @@ EXE ve MSIX aynı `QuantoriaPDFStudio.spec` paketleme tanımını kullanır. Uyg
 - Word düzeyinde **tüm sayfa paragraf yeniden akıtma** ve XFA/PDF içi JavaScript çalıştırma yoktur; PDF sabit sayfa düzenlidir.
 - Türkçe/İngilizce taranmış PDF OCR aracı vardır; fiziksel tarayıcı/TWAIN bağlantısı yoktur.
 - Word'e düzenlenebilir dönüşümde karmaşık sayfalarda düzen farklılıkları olabilir. XLSX tablo ve görüntü tabanlı PPTX aktarımı vardır. Yerel PFX/P12 PAdES-B/PAdES-T imzalama ve PDF/A-2b dönüştürme vardır; çevrimiçi OCSP/CRL iptal denetimi, akıllı kart, PDF/UA etiketleme ve bulut e-imza henüz tamamlanmadı.
-- Otomatik testler Windows kaynak ortamında çalıştırılır; tam kullanıcı akışı ve dağıtım paketinin uçtan uca doğrulaması tamamlanmadı. MSIX üretimi ve Microsoft Store sertifikasyonu henüz yapılmamıştır.
+- Otomatik test paketi, canlı Windows masaüstü UI/kurtarma doğrulaması, WACK sertifikasyon testi (`PASS`), Microsoft Store 15 günlük deneme/satın alma akışı ve OSV bağımlılık CVE güvenlik taraması tamamlanmıştır; bağımsız üçüncü taraf sızma testi yapılmamıştır.
 - Karartma işlemlerinden sonra çıktıyı inceleyin. Üstveri temizleme gizlilik garantisi değildir; gömülü dosyalar ayrıca gözden geçirilmelidir.
 - Metin düzenlemede satır taşması ve font farklılıkları olabilir; kaynak dosya korunur.
 
