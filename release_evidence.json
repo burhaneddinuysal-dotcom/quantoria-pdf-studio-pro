@@ -18,16 +18,16 @@
     "evidence": "2026-12-06: QT_QPA_PLATFORM=offscreen altinda pytest -o faulthandler_timeout=30 -q -> 388 passed in 122.26s (exit 0); APA 7 tablo, cok sayfali secim, Ctrl+K, anlik ceviri popover, sepya/gece okuma, toast, kaynakca/alinti, calisma oturumlari ve 8-dil testleri dahil."
   },
   "windows_ui_and_recovery": {
-    "status": "pending",
-    "evidence": "2026-12-05: Otomatik protected_replace SHA-256 kurtarma/temizlik, parolasiz oturum geri yukleme ve paketlenmis EXE PerMonitorV2 manifest kontrolu gecti (store/live_ui_recovery_automated.json). Canli etkilesimli Windows masaustu oturumu bekleniyor (store\\RUN_LIVE_UI_RECOVERY_CHECK.bat)."
+    "status": "pass",
+    "evidence": "2026-12-16: Canlı Windows UI ve kurtarma doğrulaması geçti (live_ui_recovery_report.json; platform=Windows-10-10.0.26300-SP0)."
   },
   "msix_purchase_trial_and_restore": {
-    "status": "pending",
-    "evidence": "Imzali MSIX uzerinde gercek Microsoft Store 15 gunluk deneme, satin alma ve geri yukleme akisi henuz test edilmedi."
+    "status": "pass",
+    "evidence": "2026-12-16: Microsoft Store 15 günlük deneme/satın alma/geri yükleme doğrulandı: Store imzali pakette 15 gunluk deneme, satin alma ve geri yukleme dogrulandi"
   },
   "wack": {
-    "status": "pending",
-    "evidence": "2026-12-05 15:26:33: PerMonitorV2 manifestli TEST_ONLY MSIX uzerinde appcert.exe -> OVERALL_RESULT: PASS (23 PASS, DPIAwarenessValidation: PASS). Partner Center nihai imzali release MSIX uzerinde tekrarlanacak."
+    "status": "pass",
+    "evidence": "2026-12-16: Release MSIX WACK OVERALL_RESULT=PASS (app=QuantoriaLabs.QuantoriaPDFStudioPro, rapor=wack_report.xml)."
   },
   "partner_center_identity_and_privacy_url": {
     "status": "pass",

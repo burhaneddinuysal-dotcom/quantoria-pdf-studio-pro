@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-12-05T15:45:49.692454+00:00",
+  "timestamp_utc": "2026-12-15T21:50:20.729209+00:00",
   "platform": "Windows-10-10.0.26300-SP0",
   "mode": "live_interactive",
   "exe_path": "I:\\Drive'ım\\Quantoria PDF Studio Pro\\dist\\QuantoriaPDFStudio\\QuantoriaPDFStudio.exe",
@@ -18,7 +18,7 @@
     },
     "packaged_exe_and_manifest": {
       "status": "pass",
-      "details": "EXE (21815496 B) gomulu PerMonitorV2 + asInvoker manifesti dogrulandi."
+      "details": "EXE (22278409 B) gomulu PerMonitorV2 + asInvoker manifesti dogrulandi."
     }
   },
   "automated_passed": true,

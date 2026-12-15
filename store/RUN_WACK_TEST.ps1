@@ -8,7 +8,7 @@
 param(
   [string]$MsixPath = "",
   [string]$ReportPath = "dist\wack_report.xml",
-  [string]$CertSubject = "CN=QuantoriaTestOnly",
+  [string]$CertSubject = "",
   [switch]$SkipSign
 )
 
@@ -66,13 +66,29 @@ try {
   if (-not $SkipSign) {
     if (-not $signtool) { throw 'signtool.exe bulunamadi.' }
     $signExe = if ($signtool -is [System.Management.Automation.CommandInfo]) { $signtool.Source } else { $signtool.FullName }
+    if (-not $CertSubject) {
+      Add-Type -AssemblyName System.IO.Compression.FileSystem
+      $zip = [System.IO.Compression.ZipFile]::OpenRead($localMsix)
+      try {
+        $entry = $zip.GetEntry('AppxManifest.xml')
+        if ($entry) {
+          $sr = New-Object System.IO.StreamReader($entry.Open())
+          try { [xml]$mxml = $sr.ReadToEnd() } finally { $sr.Close() }
+          $pubAttr = $mxml.Package.Identity.Publisher
+          if ($pubAttr) { $CertSubject = $pubAttr }
+        }
+      } finally {
+        $zip.Dispose()
+      }
+      if (-not $CertSubject) { $CertSubject = "CN=QuantoriaTestOnly" }
+    }
     $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert |
       Where-Object { $_.Subject -eq $CertSubject -and $_.NotAfter -gt (Get-Date).AddDays(1) } |
       Select-Object -First 1
     if (-not $cert) {
       $cert = New-SelfSignedCertificate -Type Custom -Subject $CertSubject -KeyUsage DigitalSignature -FriendlyName 'Quantoria Local Test Cert' -CertStoreLocation 'Cert:\CurrentUser\My' -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
     }
-    Write-Host "MSIX imzalaniyor ($($cert.Thumbprint))..."
+    Write-Host "MSIX imzalaniyor ($CertSubject / $($cert.Thumbprint))..."
     & $signExe sign /fd SHA256 /sha1 $cert.Thumbprint "$localMsix"
     if ($LASTEXITCODE -ne 0) { throw "signtool basarisiz oldu (kod: $LASTEXITCODE)." }
 
