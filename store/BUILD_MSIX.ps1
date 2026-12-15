@@ -4,6 +4,7 @@ param(
   [Parameter(Mandatory=$true)][string]$Publisher,
   [string]$Version = '1.0.0.0',
   [string]$PublisherDisplayName = 'Quantoria Labs',
+  [string]$DisplayName = 'Quantoria PDF Studio Pro',
   [switch]$Release,
   [switch]$Force
 )
@@ -67,11 +68,12 @@ try {
   $eName = [System.Security.SecurityElement]::Escape($IdentityName)
   $ePublisher = [System.Security.SecurityElement]::Escape($Publisher)
   $ePublisherDisplay = [System.Security.SecurityElement]::Escape($PublisherDisplayName)
+  $eDisplayName = [System.Security.SecurityElement]::Escape($DisplayName)
   $manifest = @"
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10" IgnorableNamespaces="uap rescap uap10">
  <Identity Name="$eName" Publisher="$ePublisher" Version="$Version" ProcessorArchitecture="x64" />
- <Properties><DisplayName>Quantoria PDF Studio</DisplayName><PublisherDisplayName>$ePublisherDisplay</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo><uap10:PackageIntegrity><uap10:Content Enforcement="on" /></uap10:PackageIntegrity></Properties>
+ <Properties><DisplayName>$eDisplayName</DisplayName><PublisherDisplayName>$ePublisherDisplay</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo><uap10:PackageIntegrity><uap10:Content Enforcement="on" /></uap10:PackageIntegrity></Properties>
  <Resources>
   <Resource Language="tr-TR" />
   <Resource Language="en-US" />
@@ -85,7 +87,7 @@ try {
  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
  <Applications>
   <Application Id="QuantoriaPDFStudio" Executable="QuantoriaPDFStudio.exe" EntryPoint="Windows.FullTrustApplication">
-   <uap:VisualElements DisplayName="Quantoria PDF Studio" Description="PDF okuyucu ve belge araçları" BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+   <uap:VisualElements DisplayName="$eDisplayName" Description="PDF okuyucu ve belge araçları" BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
    <Extensions>
     <uap:Extension Category="windows.fileTypeAssociation">
      <uap:FileTypeAssociation Name="pdf">
