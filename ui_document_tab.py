@@ -9,7 +9,7 @@ import time
 import fitz
 import pypdfium2 as pdfium
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMenu, QPushButton, QSplitter, QTabWidget, QToolButton, QTreeWidget,
@@ -360,6 +360,7 @@ class DocumentTab(QWidget):
     zoom_changed = Signal(float)
 
     bookmarks_edit_requested = Signal()
+    thumb_action_requested = Signal(str, int, object)
     annotation_edit_requested = Signal(int, int, str)
     annotation_delete_requested = Signal(int, int)
     annotations_export_requested = Signal()
@@ -408,13 +409,32 @@ class DocumentTab(QWidget):
         self.sidebar.setTabPosition(QTabWidget.TabPosition.North)
 
         # Tab 0: Sayfalar (preserve self.thumbs attribute name for backwards compatibility)
+        pages_w = QWidget()
+        pages_l = QVBoxLayout(pages_w)
+        pages_l.setContentsMargins(4, 4, 4, 4)
+        pages_l.setSpacing(4)
+        pages_btns = QHBoxLayout()
+        pages_btns.setContentsMargins(0, 0, 0, 0)
+        pages_btns.setSpacing(4)
+        self.thumbs_save_btn = QPushButton("Kaydet")
+        self.thumbs_save_btn.setObjectName("secondary")
+        self.thumbs_save_btn.setIcon(command_icon("save"))
+        self.thumbs_save_btn.setToolTip(tr("Sayfaları kaydet (sürüklenen sırayı kaydet veya farklı kaydet)"))
+        self.thumbs_save_btn.clicked.connect(self._emit_thumb_save)
+        pages_btns.addWidget(self.thumbs_save_btn)
+        pages_l.addLayout(pages_btns)
+
         self.thumbs = QListWidget()
         self.thumbs.setIconSize(QSize(90, 124))
         self.thumbs.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.thumbs.setDefaultDropAction(Qt.DropAction.MoveAction)
-        self.thumbs.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.thumbs.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.thumbs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.thumbs.customContextMenuRequested.connect(self._on_thumb_context_menu)
+        self.thumbs.model().rowsMoved.connect(self._on_thumbs_reordered)
         self.thumbs.currentRowChanged.connect(self.goto_row)
-        self.sidebar.addTab(self.thumbs, command_icon("pages"), "Sayfalar")
+        pages_l.addWidget(self.thumbs, 1)
+        self.sidebar.addTab(pages_w, command_icon("pages"), "Sayfalar")
 
         # Tab 1: Yer İmleri
         bm_w = QWidget()
@@ -537,6 +557,122 @@ class DocumentTab(QWidget):
         for idx, key in enumerate(("pages", "bookmark", "note", "paperclip")):
             if idx < self.sidebar.count():
                 self.sidebar.setTabIcon(idx, command_icon(key))
+        if hasattr(self, "thumbs_save_btn"):
+            self.thumbs_save_btn.setIcon(command_icon("save"))
+
+    def has_unsaved_thumb_order(self) -> bool:
+        if self.thumbs.count() != len(self.pdf):
+            return False
+        order = [int(self.thumbs.item(i).data(Qt.ItemDataRole.UserRole))
+                 for i in range(self.thumbs.count())]
+        return order != list(range(len(self.pdf)))
+
+    def selected_thumb_pages(self) -> list[int]:
+        total = len(self.pdf)
+        selected = sorted({
+            int(item.data(Qt.ItemDataRole.UserRole))
+            for item in self.thumbs.selectedItems()
+            if item.data(Qt.ItemDataRole.UserRole) is not None
+            and 0 <= int(item.data(Qt.ItemDataRole.UserRole)) < total
+        })
+        if selected:
+            return selected
+        return [int(self.index)] if 0 <= self.index < total else []
+
+    def _sync_thumb_save_button(self):
+        if not hasattr(self, "thumbs_save_btn"):
+            return
+        if self.has_unsaved_thumb_order():
+            self.thumbs_save_btn.setText(tr("Sıralamayı kaydet"))
+            self.thumbs_save_btn.setObjectName("")
+            self.thumbs_save_btn.setToolTip(tr("Sürüklenen yeni sayfa sırasını kaydet"))
+        else:
+            self.thumbs_save_btn.setText(tr("Kaydet"))
+            self.thumbs_save_btn.setObjectName("secondary")
+            self.thumbs_save_btn.setToolTip(tr("Sayfaları kaydet (sürüklenen sırayı kaydet veya farklı kaydet)"))
+        style = self.thumbs_save_btn.style()
+        if style is not None:
+            style.unpolish(self.thumbs_save_btn)
+            style.polish(self.thumbs_save_btn)
+
+    def _on_thumbs_reordered(self, *_args):
+        self._sync_thumb_save_button()
+
+    def _emit_thumb_save(self):
+        self.thumb_action_requested.emit("save", int(self.index), self.selected_thumb_pages())
+
+    def _build_thumb_context_menu(self, clicked_page: int | None, pages: list[int]) -> QMenu:
+        menu = QMenu(self.thumbs)
+        target_page = -1 if clicked_page is None else int(clicked_page)
+        target_pages = list(pages)
+        save_label = "Sıralamayı kaydet" if self.has_unsaved_thumb_order() else "Kaydet"
+
+        def _add(label: str, action_key: str, icon_key: str | None = None, enabled: bool = True):
+            act = QAction(tr(label), menu)
+            act.setData(action_key)
+            act.setEnabled(enabled)
+            if icon_key:
+                act.setIcon(command_icon(icon_key))
+            act.triggered.connect(
+                lambda _chk=False, k=action_key: self.thumb_action_requested.emit(k, target_page, list(target_pages))
+            )
+            menu.addAction(act)
+            return act
+
+        if clicked_page is not None:
+            header_text = (
+                f"{tr('Sayfa')} {clicked_page + 1}"
+                if len(target_pages) <= 1
+                else f"{len(target_pages)} {tr('sayfa seçili')}"
+            )
+            header = QAction(header_text, menu)
+            header.setEnabled(False)
+            menu.addAction(header)
+            menu.addSeparator()
+
+            _add("90° sağa döndür", "rotate_right", "rotate")
+            _add("90° sola döndür", "rotate_left", "rotate")
+            _add("180° döndür", "rotate_180", "rotate")
+            menu.addSeparator()
+            _add("Öncesine boş sayfa ekle", "insert_blank_before", "plus")
+            _add("Sonrasına boş sayfa ekle", "insert_blank_after", "plus")
+            _add("Başka PDF’den sayfa ekle…", "insert_from_pdf_after", "merge")
+            _add("Sayfayı çoğalt", "duplicate", "copy")
+            menu.addSeparator()
+            _add("Seçili sayfaları dışa aktar…", "extract", "export")
+            _add("Yan bölmede aç", "open_in_split", "split")
+            _add("Sayfa düzenleyici…", "organize_pages", "pages")
+            menu.addSeparator()
+            del_label = "Seçili sayfaları sil" if len(target_pages) > 1 else "Sayfayı sil"
+            _add(del_label, "delete", "trash", enabled=len(target_pages) < len(self.pdf))
+            menu.addSeparator()
+            _add(save_label, "save", "save")
+            _add("Farklı kaydet…", "save_as", "export")
+        else:
+            _add("Boş sayfa ekle…", "insert_blank", "plus")
+            _add("Başka PDF’den sayfa ekle…", "insert_from_pdf", "merge")
+            _add("Sayfa düzenleyici…", "organize_pages", "pages")
+            menu.addSeparator()
+            _add(save_label, "save", "save")
+            _add("Farklı kaydet…", "save_as", "export")
+        return menu
+
+    def _on_thumb_context_menu(self, pos):
+        item = self.thumbs.itemAt(pos)
+        if item is not None:
+            if not item.isSelected():
+                self.thumbs.clearSelection()
+                self.thumbs.setCurrentItem(item)
+                item.setSelected(True)
+            clicked_page = int(item.data(Qt.ItemDataRole.UserRole))
+            pages = self.selected_thumb_pages()
+            if clicked_page not in pages:
+                pages = sorted(set(pages) | {clicked_page})
+        else:
+            clicked_page = None
+            pages = []
+        menu = self._build_thumb_context_menu(clicked_page, pages)
+        menu.exec(self.thumbs.viewport().mapToGlobal(pos))
 
     def _emit_edit_comment(self):
         item = self.comments_list.currentItem()
@@ -699,6 +835,7 @@ class DocumentTab(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, i)
             self.thumbs.addItem(item)
         self.thumbs.blockSignals(False)
+        self._sync_thumb_save_button()
 
     def _create_pages(self):
         for i in range(len(self.pdf)):

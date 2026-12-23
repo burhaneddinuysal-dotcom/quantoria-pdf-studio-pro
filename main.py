@@ -1276,6 +1276,11 @@ class MainWindow(QMainWindow):
         self.workspace_splitter.setSizes([size // 2, size // 2])
         pane.scroll.verticalScrollBar().valueChanged.connect(
             lambda _v, p=pane: self._mirror_split_scroll(p))
+        if not getattr(pane, '_thumb_signal_connected', False):
+            pane.thumb_action_requested.connect(
+                lambda action, page, pages, t=pane: self._handle_thumb_action(t, action, page, pages)
+            )
+            pane._thumb_signal_connected = True
 
     def _close_split_pane(self):
         if self.split_pane is None:
@@ -3098,6 +3103,10 @@ class MainWindow(QMainWindow):
 
         tab.active_page_changed.connect(_on_tab_active_page_changed)
         tab.bookmarks_edit_requested.connect(self.edit_bookmarks_dialog)
+        tab.thumb_action_requested.connect(
+            lambda action, page, pages, t=tab: self._handle_thumb_action(t, action, page, pages)
+        )
+        tab._thumb_signal_connected = True
         tab.annotation_edit_requested.connect(lambda p,x,c,t=tab: self._edit_annotation_from_sidebar(t,p,x,c))
         tab.annotation_delete_requested.connect(lambda p,x,t=tab: self._delete_annotation_from_sidebar(t,p,x))
         tab.annotations_export_requested.connect(lambda t=tab: self._export_annotations_from_sidebar(t))
@@ -3815,6 +3824,143 @@ class MainWindow(QMainWindow):
         output = self._output(str(Path(tab.path).with_name(Path(tab.path).stem + '_korumali.pdf')))
         if output:
             self._run_op('Parola koruması', encrypt, tab.path, output, pw, source_password=tab.password)
+
+    def _handle_thumb_action(self, tab, action: str, clicked_page: int, pages):
+        if tab is None:
+            return
+        idx = self.tabs.indexOf(tab)
+        if idx > 0 and self.tabs.currentIndex() != idx:
+            self.tabs.setCurrentIndex(idx)
+        total = len(tab.pdf)
+        valid_pages = sorted({int(p) for p in (pages or []) if 0 <= int(p) < total})
+        if not valid_pages and 0 <= clicked_page < total:
+            valid_pages = [int(clicked_page)]
+
+        if action == "save":
+            if tab.has_unsaved_thumb_order():
+                self.save_reordered()
+            else:
+                self.save_as()
+            return
+        if action == "save_as":
+            self.save_as()
+            return
+        if action == "insert_blank":
+            self.insert_blank()
+            return
+        if action == "insert_from_pdf":
+            self.insert_from_pdf()
+            return
+        if action == "organize_pages":
+            self.organize_pages_dialog()
+            return
+        if action == "open_in_split":
+            if self.split_pane is None:
+                self.toggle_split_view()
+            if self.split_pane is not None and 0 <= clicked_page < len(self.split_pane.pdf):
+                self.split_pane.goto(int(clicked_page))
+            return
+
+        if not self.ensure_pro():
+            return
+
+        if action in {"rotate_right", "rotate_left", "rotate_180"}:
+            if not valid_pages:
+                return
+            deg = {"rotate_right": 90, "rotate_left": 270, "rotate_180": 180}[action]
+            output = self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem + '_donmus.pdf')))
+            if output:
+                self._run_op('Döndürme', rotate, tab.path, valid_pages, deg, output, password=tab.password)
+            return
+
+        if action in {"insert_blank_before", "insert_blank_after"}:
+            base = int(clicked_page) if 0 <= clicked_page < total else tab.index
+            pos = base if action == "insert_blank_before" else base + 1
+            output = self._edit_output(tab.path)
+            if output:
+                self._run_op('Boş sayfa ekleme', add_blank_pages, tab.path, pos, 1,
+                             output, password=tab.password)
+            return
+
+        if action == "insert_from_pdf_after":
+            path, _ = QFileDialog.getOpenFileName(self, 'Sayfa alınacak PDF', '', 'PDF (*.pdf)')
+            if not path:
+                return
+            if Path(path).resolve() == Path(tab.path).resolve():
+                QMessageBox.information(self, 'Sayfa çoğaltma', 'Aynı belgeden sayfa eklemek için Sayfaları çoğalt aracını kullanın.')
+                return
+            other_password = None
+            try:
+                from pypdf import PdfReader
+                source_reader = PdfReader(path)
+                if source_reader.is_encrypted:
+                    other_password, ok = QInputDialog.getText(
+                        self, 'Kaynak PDF parolası',
+                        'Sayfa alınacak PDF parolası:', QLineEdit.EchoMode.Password
+                    )
+                    if not ok:
+                        return
+                    if not source_reader.decrypt(other_password):
+                        raise ValueError('Kaynak PDF parolası hatalı.')
+                count = len(source_reader.pages)
+            except Exception as exc:
+                QMessageBox.warning(self, 'PDF okunamadı', str(exc))
+                return
+            spec, ok = QInputDialog.getText(
+                self, 'Aktarılacak sayfalar',
+                f'1–{count} arası sayfaları yazın (ör. 1,3-5):', text=f'1-{count}'
+            )
+            if not ok:
+                return
+            try:
+                indices = parse_pages(spec, count)
+            except ValueError as exc:
+                QMessageBox.warning(self, 'Geçersiz sayfa seçimi', str(exc))
+                return
+            pos = (int(clicked_page) + 1) if 0 <= clicked_page < total else total
+            output = self._edit_output(tab.path)
+            if output:
+                self._run_op('PDF’den sayfa ekleme', insert_pdf_pages, tab.path, path,
+                             indices, pos, output, password=tab.password, other_password=other_password)
+            return
+
+        if action == "duplicate":
+            if not valid_pages:
+                return
+            pos = max(valid_pages) + 1
+            output = self._edit_output(tab.path)
+            if output:
+                self._run_op('Sayfa çoğaltma', duplicate_pages, tab.path, valid_pages, pos,
+                             output, password=tab.password)
+            return
+
+        if action == "extract":
+            if not valid_pages:
+                return
+            suggested = str(Path(tab.path).with_name(Path(tab.path).stem + '_secilen_sayfalar.pdf'))
+            output = self._output(suggested)
+            if output:
+                self._run_op('Seçili sayfaları dışa aktarma', extract, tab.path, valid_pages,
+                             output, password=tab.password)
+            return
+
+        if action == "delete":
+            if not valid_pages:
+                return
+            if len(valid_pages) >= total:
+                QMessageBox.warning(self, 'Sayfa silme', 'Belgedeki tüm sayfalar silinemez.')
+                return
+            if QMessageBox.question(
+                self, 'Sayfa silme',
+                'Seçilen sayfalar aynı PDF dosyasından kalıcı olarak silinecek. Devam edilsin mi?',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            ) != QMessageBox.StandardButton.Yes:
+                return
+            output = self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem + '_silinmis.pdf')))
+            if output:
+                self._run_op('Sayfa silme', delete_pages, tab.path, valid_pages, output, password=tab.password)
+            return
 
     @requires_pro
     def save_reordered(self):

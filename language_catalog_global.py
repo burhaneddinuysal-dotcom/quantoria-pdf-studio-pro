@@ -649,6 +649,19 @@ Output Folder:|Dossier de sortie :|Carpeta de salida:|输出文件夹：|出力�
 Browse…|Parcourir…|Examinar…|浏览…|参照…|Procurar…|استعراض…
 Automated Pipeline Actions|Actions du flux automatisé|Acciones de flujo automatizado|自动化流水线操作|自動パイプライン処理|Ações de fluxo automatizado|إجراءات المسار التلقائي
 Watch Interval:|Intervalle de surveillance :|Intervalo de vigilancia:|监控间隔：|監視間隔:|Intervalo de monitoramento:|فترة المراقبة:
+Save order|Enregistrer l’ordre|Guardar orden|保存顺序|順序を保存|Salvar ordem|حفظ الترتيب
+Insert blank page before|Insérer une page vierge avant|Insertar página en blanco antes|在之前插入空白页|前に空白ページを挿入|Inserir página em branco antes|إدراج صفحة فارغة قبل
+Insert blank page after|Insérer une page vierge après|Insertar página en blanco después|在之后插入空白页|後に空白ページを挿入|Inserir página em branco depois|إدراج صفحة فارغة بعد
+Insert pages from another PDF…|Insérer des pages d’un autre PDF…|Insertar páginas desde otro PDF…|从其他 PDF 插入页面…|別の PDF からページを挿入…|Inserir páginas de outro PDF…|إدراج صفحات من PDF آخر…
+Duplicate page|Dupliquer la page|Duplicar página|复制页面|ページを複製|Duplicar página|تكرار الصفحة
+Delete page|Supprimer la page|Eliminar página|删除页面|ページを削除|Excluir página|حذف الصفحة
+Delete selected pages|Supprimer les pages sélectionnées|Eliminar páginas seleccionadas|删除所选页面|選択したページを削除|Excluir páginas selecionadas|حذف الصفحات المحددة
+Page organizer…|Organiseur de pages…|Organizador de páginas…|页面整理器…|ページ整理…|Organizador de páginas…|منظم الصفحات…
+Open in split view|Ouvrir en vue scindée|Abrir en vista dividida|在分屏视图中打开|分割表示で開く|Abrir em exibição dividida|فتح في العرض المنقسم
+pages selected|pages sélectionnées|páginas seleccionadas|页已选择|ページ選択中|páginas selecionadas|صفحات محددة
+Save dragged page order|Enregistrer le nouvel ordre des pages|Guardar el nuevo orden de páginas|保存拖动后的页面顺序|ドラッグしたページ順序を保存|Salvar nova ordem das páginas|حفظ ترتيب الصفحات الجديد
+Save pages (save reordered pages or Save As)|Enregistrer les pages (ordre modifié ou Enregistrer sous)|Guardar páginas (orden modificado o Guardar como)|保存页面（保存重排或另存为）|ページを保存（並べ替え保存または名前を付けて保存）|Salvar páginas (salvar ordem ou Salvar como)|حفظ الصفحات (حفظ الترتيب أو حفظ باسم)
+Cannot delete all pages in the document.|Impossible de supprimer toutes les pages du document.|No se pueden eliminar todas las páginas del documento.|无法删除文档中的所有页面。|文書内のすべてのページを削除することはできません。|Não é possível excluir todas as páginas do documento.|لا يمكن حذف جميع صفحات المستند.
 """
 for row in ROWS.strip().splitlines():
     parts = row.split("|")
