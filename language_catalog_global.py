@@ -662,6 +662,51 @@ pages selected|pages sélectionnées|páginas seleccionadas|页已选择|ペー�
 Save dragged page order|Enregistrer le nouvel ordre des pages|Guardar el nuevo orden de páginas|保存拖动后的页面顺序|ドラッグしたページ順序を保存|Salvar nova ordem das páginas|حفظ ترتيب الصفحات الجديد
 Save pages (save reordered pages or Save As)|Enregistrer les pages (ordre modifié ou Enregistrer sous)|Guardar páginas (orden modificado o Guardar como)|保存页面（保存重排或另存为）|ページを保存（並べ替え保存または名前を付けて保存）|Salvar páginas (salvar ordem ou Salvar como)|حفظ الصفحات (حفظ الترتيب أو حفظ باسم)
 Cannot delete all pages in the document.|Impossible de supprimer toutes les pages du document.|No se pueden eliminar todas las páginas del documento.|无法删除文档中的所有页面。|文書内のすべてのページを削除することはできません。|Não é possível excluir todas as páginas do documento.|لا يمكن حذف جميع صفحات المستند.
+Print Settings|Paramètres d’impression|Configuración de impresión|打印设置|印刷設定|Configurações de impressão|إعدادات الطباعة
+Printer|Imprimante|Impresora|打印机|プリンター|Impressora|الطابعة
+Printer Properties|Propriétés de l’imprimante|Propiedades de la impresora|打印机属性|プリンターのプロパティ|Propriedades da impressora|خصائص الطابعة
+Copies:|Copies :|Copias:|份数：|部数:|Cópias:|النسخ:
+Collate|Assembler|Intercalar|逐份打印|部単位で印刷|Agrupar|ترتيب النسخ
+Pages to Print|Pages à imprimer|Páginas para imprimir|要打印的页面|印刷するページ|Páginas a imprimir|الصفحات المراد طباعتها
+Custom range:|Plage personnalisée :|Intervalo personalizado:|自定义范围：|ページ範囲:|Intervalo personalizado:|نطاق مخصص:
+e.g. 1, 3-5|ex. 1, 3-5|p. ej. 1, 3-5|例如：1, 3-5|例: 1, 3-5|ex.: 1, 3-5|مثال: 1, 3-5
+Subset:|Sous-ensemble :|Subconjunto:|子集：|対象:|Subconjunto:|المجموعة الفرعية:
+Odd pages only|Pages impaires uniquement|Solo páginas impares|仅奇数页|奇数ページのみ|Apenas páginas ímpares|الصفحات الفردية فقط
+Even pages only|Pages paires uniquement|Solo páginas pares|仅偶数页|偶数ページのみ|Apenas páginas pares|الصفحات الزوجية فقط
+Print in reverse order|Imprimer en ordre inverse|Imprimir en orden inverso|逆序打印|逆順で印刷|Imprimir em ordem inversa|الطباعة بترتيب عكسي
+Page Layout and Quality|Mise en page et qualité|Diseño de página y calidad|页面布局与质量|ページレイアウトと品質|Layout da página e qualidade|تخطيط الصفحة والجودة
+Scaling:|Mise à l’échelle :|Escala:|缩放：|拡大/縮小:|Dimensionamento:|التحجيم:
+Fit to page|Ajuster à la page|Ajustar a la página|适合页面|ページに合わせる|Ajustar à página|ملاءمة الصفحة
+Actual size (100%)|Taille réelle (100 %)|Tamaño real (100 %)|实际大小 (100%)|実際のサイズ (100%)|Tamanho real (100%)|الحجم الفعلي (100%)
+Shrink oversized pages|Réduire les pages trop grandes|Reducir páginas grandes|缩小过大页面|大きすぎるページを縮小|Reduzir páginas grandes|تصغير الصفحات الكبيرة
+Orientation:|Orientation :|Orientación:|方向：|印刷の向き:|Orientação:|الاتجاه:
+Auto (Match page)|Automatique (Selon la page)|Automática (Según página)|自动（匹配页面）|自動（ページに合わせる）|Automática (Por página)|تلقائي (حسب الصفحة)
+Portrait|Portrait|Vertical|纵向|縦|Retrato|عمودي
+Landscape|Paysage|Horizontal|横向|横|Paisagem|أفقي
+Color|Couleur|Color|彩色|カラー|Colorido|ملون
+Black & White (Grayscale)|Noir et blanc (Niveaux de gris)|Blanco y negro (Escala de grises)|黑白（灰度）|白黒（グレースケール）|Preto e branco (Tons de cinza)|أبيض وأسود (تدرج رمادي)
+Grayscale|Niveaux de gris|Escala de grises|灰度|グレースケール|Tons de cinza|تدرج رمادي
+Two-sided:|Recto verso :|Doble cara:|双面打印：|両面印刷:|Frente e verso:|على الوجهين:
+One-sided|Recto simple|Una cara|单面|片面|Um lado|وجه واحد
+Two-sided (Long edge)|Recto verso (Bord long)|Doble cara (Borde largo)|双面（长边翻转）|両面（長辺とじ）|Frente e verso (Borda longa)|على الوجهين (الحافة الطويلة)
+Two-sided (Short edge)|Recto verso (Bord court)|Doble cara (Borde corto)|双面（短边翻转）|両面（短辺とじ）|Frente e verso (Borda curta)|على الوجهين (الحافة القصيرة)
+Quality:|Qualité :|Calidad:|质量：|品質:|Qualidade:|الجودة:
+High (300 DPI)|Élevée (300 DPI)|Alta (300 DPI)|高 (300 DPI)|高画質 (300 DPI)|Alta (300 DPI)|عالية (300 DPI)
+Standard (200 DPI)|Standard (200 DPI)|Estándar (200 DPI)|标准 (200 DPI)|標準 (200 DPI)|Padrão (200 DPI)|قياسية (200 DPI)
+Draft (150 DPI)|Brouillon (150 DPI)|Borrador (150 DPI)|草稿 (150 DPI)|ドラフト (150 DPI)|Rascunho (150 DPI)|مسودة (150 DPI)
+‹ Previous|‹ Précédent|‹ Anterior|‹ 上一页|‹ 前へ|‹ Anterior|‹ السابق
+Next ›|Suivant ›|Siguiente ›|下一页 ›|次へ ›|Próximo ›|التالي ›
+No available printer found on the system.|Aucune imprimante disponible sur le système.|No se encontró ninguna impresora disponible en el sistema.|系统中未找到可用打印机。|利用可能なプリンターが見つかりません。|Nenhuma impressora disponível encontrada no sistema.|لم يتم العثور على طابعة متاحة في النظام.
+Enter a valid page range|Saisissez une plage de pages valide|Introduzca un intervalo de páginas válido|请输入有效的页面范围|有効なページ範囲を入力してください|Digite um intervalo de páginas válido|أدخل نطاق صفحات صالحًا
+All pages ({n})|Toutes les pages ({n})|Todas las páginas ({n})|全部页面 ({n})|すべてのページ ({n})|Todas as páginas ({n})|جميع الصفحات ({n})
+Current page ({n})|Page actuelle ({n})|Página actual ({n})|当前页 ({n})|現在のページ ({n})|Página atual ({n})|الصفحة الحالية ({n})
+{n} page(s) will be printed.|{n} page(s) seront imprimées.|Se imprimirán {n} página(s).|将打印 {n} 页。|{n} ページ印刷されます。|{n} página(s) serão impressas.|ستتم طباعة {n} صفحة.
+Printing|Impression|Imprimiendo|正在打印|印刷中|Imprimindo|جارٍ الطباعة
+Sending pages to printer…|Envoi des pages à l’imprimante…|Enviando páginas a la impresora…|正在将页面发送到打印机…|ページをプリンターに送信しています…|Enviando páginas para a impressora…|جارٍ إرسال الصفحات إلى الطابعة…
+Quantoria PDF Studio Pro — License|Quantoria PDF Studio Pro — Licence|Quantoria PDF Studio Pro — Licencia|Quantoria PDF Studio Pro — 许可证|Quantoria PDF Studio Pro — ライセンス|Quantoria PDF Studio Pro — Licença|Quantoria PDF Studio Pro — الترخيص
+GNU AGPL-3.0-or-later • All features free and open source|GNU AGPL-3.0-or-later • Toutes les fonctionnalités gratuites et open source|GNU AGPL-3.0-or-later • Todas las funciones gratuitas y de código abierto|GNU AGPL-3.0-or-later • 所有功能免费且开源|GNU AGPL-3.0-or-later • すべての機能が無料でオープンソース|GNU AGPL-3.0-or-later • Todos os recursos gratuitos e de código aberto|GNU AGPL-3.0-or-later • جميع الميزات مجانية ومفتوحة المصدر
+Quantoria PDF Studio Pro is free and open-source software (GNU AGPL-3.0-or-later). All PDF editing, OCR, conversion, form, and local tools are available with no fees, trial limits, or license locks.|Quantoria PDF Studio Pro est un logiciel libre et open source (GNU AGPL-3.0-or-later). Tous les outils locaux d’édition PDF, d’OCR, de conversion et de formulaires sont disponibles sans frais, période d’essai ni verrouillage de licence.|Quantoria PDF Studio Pro es software libre y de código abierto (GNU AGPL-3.0-or-later). Todas las herramientas locales de edición PDF, OCR, conversión y formularios están disponibles sin costes, límites de prueba ni bloqueos de licencia.|Quantoria PDF Studio Pro 是自由开源软件（GNU AGPL-3.0-or-later）。所有 PDF 编辑、OCR、转换、表单和本地工具均无费用、无试用限制且无许可证锁定。|Quantoria PDF Studio Pro は自由でオープンソースのソフトウェア（GNU AGPL-3.0-or-later）です。PDF 編集、OCR、変換、フォーム、その他のローカルツールはすべて料金・試用制限・ライセンスロックなしで利用できます。|O Quantoria PDF Studio Pro é um software livre e de código aberto (GNU AGPL-3.0-or-later). Todas as ferramentas locais de edição de PDF, OCR, conversão e formulários estão disponíveis sem taxas, limites de teste ou bloqueios de licença.|برنامج Quantoria PDF Studio Pro حر ومفتوح المصدر (GNU AGPL-3.0-or-later). تتوفر جميع أدوات تحرير PDF والتعرف الضوئي والتحويل والنماذج والأدوات المحلية بدون رسوم أو قيود تجريبية أو أقفال ترخيص.
+This printer does not support duplex printing.|Cette imprimante ne prend pas en charge l’impression recto verso.|Esta impresora no admite la impresión a doble cara.|此打印机不支持双面打印。|このプリンターは両面印刷に対応していません。|Esta impressora não suporta impressão frente e verso.|لا تدعم هذه الطابعة الطباعة على الوجهين.
 """
 for row in ROWS.strip().splitlines():
     parts = row.split("|")
@@ -673,8 +718,16 @@ for row in ROWS.strip().splitlines():
 
 _TEMPLATE_PATTERNS = tuple(
     (re.compile("^" + re.escape(template).replace(re.escape("{n}"), r"(\d+)") + "$"), template)
-    for template in ("Page {n}", "{n} tools", "{n} topics")
+    for template in (
+        "Page {n}",
+        "{n} tools",
+        "{n} topics",
+        "All pages ({n})",
+        "Current page ({n})",
+        "{n} page(s) will be printed.",
+    )
 )
+_PRINT_PAGE_PAIR_RE = re.compile(r"^Page (\d+) \((\d+) / (\d+)\)$")
 
 
 def translate_english(text, code):
@@ -685,6 +738,11 @@ def translate_english(text, code):
         return text
     if text in catalog:
         return catalog[text]
+    if text.startswith("Print — "):
+        return catalog.get("Print", "Print") + " — " + text[len("Print — "):]
+    pair = _PRINT_PAGE_PAIR_RE.fullmatch(text)
+    if pair and "Page {n}" in catalog:
+        return f"{catalog['Page {n}'].format(n=pair.group(1))} ({pair.group(2)} / {pair.group(3)})"
     for pattern, template in _TEMPLATE_PATTERNS:
         match = pattern.fullmatch(text)
         if match and template in catalog:

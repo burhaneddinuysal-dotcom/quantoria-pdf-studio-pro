@@ -36,7 +36,6 @@
     "studio_pro_dialogs.py",
     "studio_shell_dialogs.py",
     "table_extractor.py",
-    "test_search_engine.py",
     "tools\\generate_demo_pack.py",
     "ui_document_tab.py",
     "watch_folder.py",

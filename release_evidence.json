@@ -15,7 +15,7 @@
   },
   "full_test_suite": {
     "status": "pass",
-    "evidence": "2026-12-06: QT_QPA_PLATFORM=offscreen altinda pytest -o faulthandler_timeout=30 -q -> 388 passed in 122.26s (exit 0); APA 7 tablo, cok sayfali secim, Ctrl+K, anlik ceviri popover, sepya/gece okuma, toast, kaynakca/alinti, calisma oturumlari ve 8-dil testleri dahil."
+    "evidence": "2026-12-25: pytest -q -> 402 passed (exit 0); ucretsiz GNU AGPL-3.0-or-later modunda Microsoft Store satin alma penceresinin kapatilmasi, GIL serbest birakan winspool.drv yazici sorgusu (0.214s acilis), Windows GDI yatay/dikey viewport duzeltmesi, sanal yazici tembel ilerleme penceresi, yerel yazici ozellikleri senkronizasyonu ve canli onizlemeli yazdirma studyosu dahil."
   },
   "windows_ui_and_recovery": {
     "status": "pass",

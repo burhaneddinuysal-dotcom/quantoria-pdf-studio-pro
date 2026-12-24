@@ -2,16 +2,17 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QHBoxLayout
 from ui_languages import tr
-from ui_theme import STYLE
+from ui_theme import DARK_STYLE, STYLE
 
 
 class LicenseDialog(QDialog):
-    def __init__(self, store, parent=None):
+    def __init__(self, store, parent=None, *, auto_close_on_unlock: bool = False):
         super().__init__(parent)
         self.store = store
+        self._auto_close_on_unlock = bool(auto_close_on_unlock)
         self.controller = getattr(parent, "store_controller", None)
         self.setWindowTitle("Microsoft Store • Pro")
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(DARK_STYLE if getattr(parent, "dark_mode", False) else STYLE)
         self.resize(700, 450)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 22, 24, 22)
@@ -24,9 +25,9 @@ class LicenseDialog(QDialog):
         self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        description = QLabel(tr("PDF düzenleme, OCR, dönüştürme, formlar ve diğer yerel araçlar. Microsoft Store üzerinden tek seferlik satın alma; abonelik gerekmez."))
-        description.setWordWrap(True)
-        layout.addWidget(description)
+        self.description = QLabel(tr("PDF düzenleme, OCR, dönüştürme, formlar ve diğer yerel araçlar. Microsoft Store üzerinden tek seferlik satın alma; abonelik gerekmez."))
+        self.description.setWordWrap(True)
+        layout.addWidget(self.description)
         self.price = QLabel()
         self.price.setObjectName("section")
         self.price.setWordWrap(True)
@@ -57,6 +58,19 @@ class LicenseDialog(QDialog):
         self.sale.setText(tr(message))
 
     def refresh(self):
+        if getattr(self.store, "free_edition", False):
+            self.setWindowTitle(tr("Quantoria PDF Studio Pro — Lisans"))
+            self.status.setText(tr("GNU AGPL-3.0-or-later • Tüm özellikler ücretsiz ve açık"))
+            self.description.setText(tr("Quantoria PDF Studio Pro özgür ve açık kaynaklı bir yazılımdır (GNU AGPL-3.0-or-later). Tüm PDF düzenleme, OCR, dönüştürme, form ve yerel araçlar herhangi bir ücret, deneme süresi veya lisans kilidi olmadan kullanılabilir."))
+            self.price.setVisible(False)
+            self.sale.setVisible(False)
+            self.buy.setVisible(False)
+            self.restore.setVisible(False)
+            return
+        self.price.setVisible(True)
+        self.sale.setVisible(True)
+        self.buy.setVisible(True)
+        self.restore.setVisible(True)
         if self.store.development:
             self.status.setText(tr("Geliştirme • Tüm özellikler açık") + "\n" +
                                 tr("Bu çalışma modunda deneme süresi ve lisans kilidi uygulanmaz."))
@@ -84,6 +98,8 @@ class LicenseDialog(QDialog):
             self.sale.setText(tr("Ödeme için Microsoft Store'dan kurulmuş uygulama gerekir. Geliştirme sürümünde gerçek satın alma yapılmaz."))
         else:
             self.sale.setText(tr("Ödeme Microsoft Store'un güvenli ekranında yapılır. Lisans dosyası yüklemeniz gerekmez."))
+        if self._auto_close_on_unlock and self.store.access().allowed and self.isVisible():
+            self.accept()
 
     def purchase(self):
         if self.controller:

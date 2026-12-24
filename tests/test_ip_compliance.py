@@ -34,6 +34,7 @@ SHIPPED_CODE_AND_DOCS = [
     "organize_pages_dialog.py",
     "studio_preferences.py",
     "preferences_dialog.py",
+    "print_dialog.py",
     "studio_language_catalog.py",
     "language_catalog_extra.py",
     "language_catalog_global.py",

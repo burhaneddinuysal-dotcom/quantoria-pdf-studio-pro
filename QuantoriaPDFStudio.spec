@@ -10,6 +10,7 @@ datas = [
 binaries = []
 hiddenimports = [
     'PySide6.QtMultimedia',
+    'PySide6.QtPrintSupport',
     'PySide6.QtTextToSpeech',
     'action_wizard',
     'advanced_pdf_tools',
@@ -65,6 +66,7 @@ hiddenimports = [
     'phase2_dialogs',
     'phase3_dialogs',
     'preferences_dialog',
+    'print_dialog',
     'pro_tools',
     'pro_workspace_dialogs',
     'production_recovery',

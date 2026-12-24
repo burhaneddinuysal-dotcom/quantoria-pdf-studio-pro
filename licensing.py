@@ -72,11 +72,18 @@ def verify_license(token, public_pem, major=APP_MAJOR):
 
 
 class LicenseStore:
-    def __init__(self, settings, store_enabled=None):
+    def __init__(self, settings, store_enabled=None, free_edition=False):
         self.settings = settings
-        self._store_mode = (bool(getattr(sys, "frozen", False)) or has_package_identity()) if store_enabled is None else store_enabled
+        self._free_edition = bool(free_edition)
+        self._store_mode = False if self._free_edition else (
+            (bool(getattr(sys, "frozen", False)) or has_package_identity()) if store_enabled is None else store_enabled
+        )
         self.store_license = StoreLicense()
         self.trial = TrialStore(settings)
+
+    @property
+    def free_edition(self):
+        return self._free_edition
 
     @property
     def store_mode(self):
@@ -89,6 +96,8 @@ class LicenseStore:
             return b""
 
     def current(self):
+        if self._free_edition:
+            return Entitlement(True, "Open Source", "AGPL-3.0-or-later", APP_MAJOR, "")
         if self.store_mode:
             state = self.store_license
             if state.access().allowed and not state.trial:
@@ -107,6 +116,8 @@ class LicenseStore:
     def access(self):
         """Paid licenses remain valid regardless of the local trial clock."""
         from trial_access import TrialAccess
+        if self._free_edition:
+            return TrialAccess(True)
         if self.development:
             return TrialAccess(True)
         if self.store_mode:

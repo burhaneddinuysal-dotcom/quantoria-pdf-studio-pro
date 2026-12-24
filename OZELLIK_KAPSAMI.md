@@ -19,6 +19,7 @@ Quantoria PDF Studio Pro, ISO 32000 PDF standardı ve ISO 19005-2 (PDF/A-2b) ar�
 - **Çoklu Biçimden PDF Oluşturucu ve Çeviri Motoru:** Metin/Markdown, yerel HTML, Word (`.docx`) ve şablonlardan PDF üretimi; 18 dilde doküman ve çift dilli ayna PDF çevirisi (Argos Translate çevrimdışı + isteğe bağlı çevrimiçi sağlayıcılar).
 - **Akıllı Blok Düzenleyici, Etkileşimli Formlar, Bates ve AI Risk Radarı:** Tıklanabilir sayfa önizlemeli blok metin düzenleme, radyo/tarih/sayı/imza alanları, çoklu dosya ardışık Bates numaralandırma, senkronize Görsel PDF Diff, 5 katmanlı Yapay Zeka İzi Denetçisi ve yerel güvenlik kalkanlı AI Belge Asistanı.
 - **Gelişmiş Yerel Sesli Okuma (Speech Studio):** Windows WinRT OneCore çevrimdışı ve Microsoft Neural TTS desteği; atıf, üstbilgi, altbilgi ve sayfa kenarı menü atlama, canlı takip vurgusu ve MP3/WAV sesli kitap üretimi.
+- **Canlı Önizlemeli Yazdırma Stüdyosu:** Kağıt boyutu ve yazdırma kenar boşluğu çerçevesiyle canlı sayfa önizlemesi; otomatik dikey/yatay yönlendirme, sayfaya sığdır / gerçek boyut (%100) / büyük sayfaları küçült ölçekleme, özel sayfa aralığı, tek/çift ve ters sıra filtreleri, gri tonlama, 150–300 DPI kalite seçimi ve yerel yazıcı sürücüsü özellikleri entegrasyonu.
 
 ## Özellik Matrisi ve Açık Sınırlar
 
@@ -36,6 +37,7 @@ Quantoria PDF Studio Pro, ISO 32000 PDF standardı ve ISO 19005-2 (PDF/A-2b) ar�
 | Toplu İşlem Akışı | Kayıtlı toplu iş akışları (üstveri temizleme, filigran, numaralandırma, PII karartma, PDF/A-2b, sıkıştırma) ve yerel JSON işlem raporu vardır. |
 | Kalıcı PDF dizini | SQLite FTS5 yerel tam metin araması; parolalı dosyalar atlanır. |
 | Sesli okuma | Windows WinRT/OneCore çevrimdışı sesler + isteğe bağlı Neural TTS; atıf ve üst/alt menü atlama. |
+| Yazdırma ve önizleme | Canlı kağıt önizlemeli yazdırma penceresi, sayfa aralığı/tek-çift/ters sıra, otomatik yönlendirme, gri tonlama ve 150–300 DPI çıktı vardır. Prepress renk ayrımı (CMYK/spot) yoktur. |
 
 ## Dijital İmza ve OCR Referansları
 

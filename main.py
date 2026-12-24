@@ -70,7 +70,7 @@ class MainWindow(QMainWindow):
         self.niche_profile = get_niche_profile(
             str(self.preference_store.settings.value('studio/niche_profile', 'general'))
         ).key
-        self.license_store = LicenseStore(self.preference_store.settings)
+        self.license_store = LicenseStore(self.preference_store.settings, free_edition=True)
         self.speech_reader = None
         self._online_translate_session_approved: set[str] = set()
         self._split_vertical = False
@@ -145,6 +145,8 @@ class MainWindow(QMainWindow):
         self._access_locked = False
         self._access_action_states = []
         self._access_disabled_dialogs = []
+        self._pending_startup_paths: list[str] = []
+        self._pending_session_restore: bool = False
         self.doc_stats_label = QLabel()
         self.doc_stats_label.setObjectName('navMuted')
         self.statusBar().addPermanentWidget(self.doc_stats_label)
@@ -164,6 +166,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.zoom_slider)
         self.license_status = QPushButton()
         self.license_status.setObjectName('secondary')
+        self.license_status.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.license_status.clicked.connect(self.show_license)
         self.statusBar().addPermanentWidget(self.license_status)
         self.access_timer = QTimer(self)
@@ -171,13 +174,6 @@ class MainWindow(QMainWindow):
         self.access_timer.timeout.connect(self._check_access)
         self.access_timer.start()
         self._check_access()
-        if (
-            self.preferences.restore_session
-            and not any(Path(arg).suffix.lower() == '.pdf' for arg in sys.argv[1:])
-            and not os.environ.get('PYTEST_CURRENT_TEST')
-            and QApplication.platformName() != 'offscreen'
-        ):
-            QTimer.singleShot(0, self.restore_last_session)
         self.store_controller = None
         if self.license_store.store_mode and not self.license_store.development:
             from store_controller import StoreController
@@ -185,6 +181,17 @@ class MainWindow(QMainWindow):
             self.store_controller.changed.connect(self._check_access)
             self.store_controller.message.connect(self.statusBar().showMessage)
             QTimer.singleShot(0, self.store_controller.start)
+        should_restore = (
+            self.preferences.restore_session
+            and not any(Path(arg).suffix.lower() == '.pdf' for arg in sys.argv[1:])
+            and not os.environ.get('PYTEST_CURRENT_TEST')
+            and QApplication.platformName() != 'offscreen'
+        )
+        if should_restore:
+            if self.store_controller is not None and not self.license_store.access().allowed:
+                self._pending_session_restore = True
+            else:
+                QTimer.singleShot(0, self.restore_last_session)
 
 
     def _sync_language_actions(self, code):
@@ -344,12 +351,18 @@ class MainWindow(QMainWindow):
             self.access_timer.setInterval(max(100, min(30000, int(remaining * 1000))))
         else:
             self.access_timer.setInterval(30000)
-        state = tr("Geliştirme • Tüm özellikler açık") if self.license_store.development else (
-            "Pro Desktop" if paid else (
-                tr("Pro denemesi") + f" • {access.days_left} " + tr("gün kaldı") if access.allowed else tr("Lisans gerekli")))
-        self.setWindowTitle(f"Quantoria PDF Studio — {state} — Workspace 2.0")
-        self.license_status.setText(state + " • " + tr("Lisans"))
-        self.license_status.setToolTip(tr(access.reason) if access.reason else state)
+        free_mode = bool(getattr(self.license_store, "free_edition", False))
+        if free_mode:
+            self.setWindowTitle("Quantoria PDF Studio Pro — Workspace 2.0")
+            self.license_status.setVisible(False)
+        else:
+            state = tr("Geliştirme • Tüm özellikler açık") if self.license_store.development else (
+                "Pro Desktop" if paid else (
+                    tr("Pro denemesi") + f" • {access.days_left} " + tr("gün kaldı") if access.allowed else tr("Lisans gerekli")))
+            self.setWindowTitle(f"Quantoria PDF Studio — {state} — Workspace 2.0")
+            self.license_status.setVisible(True)
+            self.license_status.setText(state + " • " + tr("Lisans"))
+            self.license_status.setToolTip(tr(access.reason) if access.reason else state)
         locked = not access.allowed
         if locked:
             self.stop_reading()
@@ -401,15 +414,43 @@ class MainWindow(QMainWindow):
                 self._access_disabled_dialogs.clear()
             else:
                 self.statusBar().showMessage(tr(access.reason))
+        if access.allowed:
+            self._flush_pending_startup()
         return access.allowed
 
-    def show_license(self):
+    def queue_startup_path(self, path: str):
+        if self.store_controller is not None and not self.license_store.access().allowed:
+            self._pending_startup_paths.append(path)
+            self._pending_session_restore = False
+        else:
+            self.open_path(path)
+
+    def _open_startup_paths(self, paths):
+        if not self.license_store.access().allowed:
+            return
+        for p in paths:
+            self.open_path(p)
+
+    def _flush_pending_startup(self):
+        if self._pending_startup_paths:
+            paths = list(self._pending_startup_paths)
+            self._pending_startup_paths.clear()
+            self._pending_session_restore = False
+            QTimer.singleShot(0, lambda ps=paths: self._open_startup_paths(ps))
+        elif self._pending_session_restore:
+            self._pending_session_restore = False
+            QTimer.singleShot(0, self.restore_last_session)
+
+    def show_license(self, *, auto_close_on_unlock: bool | None = None):
         if self._license_dialog_active:
             return
+        if auto_close_on_unlock is None:
+            auto_close_on_unlock = bool(getattr(self, '_auto_close_next_license', False))
+        self._auto_close_next_license = False
         from license_dialog import LicenseDialog
         self._license_dialog_active = True
         try:
-            dialog = LicenseDialog(self.license_store, self)
+            dialog = LicenseDialog(self.license_store, self, auto_close_on_unlock=auto_close_on_unlock)
             dialog.exec()
             dialog.deleteLater()
         finally:
@@ -419,7 +460,13 @@ class MainWindow(QMainWindow):
     def ensure_pro(self):
         if self._check_access():
             return True
-        self.show_license()
+        if self.store_controller is not None and self.store_controller.busy:
+            return False
+        self._auto_close_next_license = True
+        try:
+            self.show_license()
+        finally:
+            self._auto_close_next_license = False
         return self._check_access()
 
     @requires_pro
@@ -4020,38 +4067,20 @@ class MainWindow(QMainWindow):
         tab = self.require()
         if not tab:
             return
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        dialog = QPrintDialog(printer, self)
-        if dialog.exec() != QPrintDialog.DialogCode.Accepted:
-            return
-        from PySide6.QtGui import QPainter
-        painter = QPainter(printer)
-        if not painter.isActive():
-            QMessageBox.warning(self, 'Yazdırma', 'Yazıcı başlatılamadı.')
-            return
-        try:
-            # Print to image; this is not a vector PDF print engine.
-            for i in range(len(tab.pdf)):
-                if i:
-                    printer.newPage()
-                page = tab.pdf[i]
-                try:
-                    width, height = page.get_size()
-                    resolution = min(2.0, 3500/max(width,height))
-                    pix = _pixmap_from_page(page, resolution)
-                finally:
-                    page.close()
-                area = printer.pageRect(QPrinter.Unit.DevicePixel)
-                size = pix.size()
-                size.scale(area.size(), Qt.AspectRatioMode.KeepAspectRatio)
-                painter.drawPixmap(area.x() + (area.width()-size.width())//2,
-                                   area.y() + (area.height()-size.height())//2,
-                                   pix.scaled(size, Qt.AspectRatioMode.KeepAspectRatio,
-                                              Qt.TransformationMode.SmoothTransformation))
-        except Exception as exc:
-            QMessageBox.warning(self, 'Yazdırma hatası', str(exc))
-        finally:
-            painter.end()
+        from print_dialog import PrintPreviewDialog
+        dlg = PrintPreviewDialog(
+            tab.path,
+            tab.pdf,
+            current_page=tab.index,
+            dark_mode=self.dark_mode,
+            parent=self,
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.printed_pages > 0:
+            msg = f'Yazdırma kuyruğuna gönderildi: {dlg.printer_name} ({dlg.printed_pages} sayfa)'
+            self.statusBar().showMessage(msg, 6000)
+            if hasattr(self, 'notify'):
+                self.notify('Yazdırılıyor', msg, kind='success')
+        dlg.deleteLater()
 
     def _collect_open_tab_entries(self) -> tuple[list[dict], int]:
         entries = []
@@ -4130,6 +4159,8 @@ class MainWindow(QMainWindow):
         self.notify(tr('Çalışma oturumu açıldı'), f"{ws['name']} ({len(opened)} PDF)", kind='success')
 
     def restore_last_session(self):
+        if not self.license_store.access().allowed:
+            return
         if not self.preferences.restore_session or self.tabs.count() > 1:
             return
         entries, active_idx = self.preference_store.load_session()
@@ -4204,7 +4235,7 @@ def main():
     window.show()
     for path in sys.argv[1:]:
         if Path(path).is_file() and Path(path).suffix.lower() == '.pdf':
-            window.open_path(path)
+            window.queue_startup_path(path)
     sys.exit(app.exec())
 
 
