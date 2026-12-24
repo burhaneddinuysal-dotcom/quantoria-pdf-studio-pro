@@ -1,83 +1,137 @@
-# Quantoria PDF Studio Pro — v1.0.0 (AGPL-3.0-or-later)
+<div align="center">
 
-**Durum:** v1.0.0 Microsoft Store MSIX yayın adayı hazır (8/8 yayın kapısı `pass`, GNU AGPL-3.0-or-later açık kaynak lisansı). Yerel masaüstü PDF okuma, düzenleme, kalıcı redaksiyon, dijital imza, OCR ve inceleme özellikleri sunar.
+<img src="store/listing/AppIcon_300x300.png" width="96" alt="Quantoria PDF Studio Pro Icon" />
 
-## Kullanım
+# Quantoria PDF Studio Pro
 
-1. Windows 10/11 üzerinde ZIP içeriğini mevcut proje klasörüne kopyalayın (önce yedek alın).
-2. `KUR_WINDOWS.bat` ile bağımlılıkları yükleyin (Python 3.11 / 3.12).
-3. `BASLAT.bat` ile programı başlatın.
-4. `TEST_ET.bat` ile otomatik çekirdek testlerini çalıştırın.
-5. `EXE_OLUSTUR.bat` ile Windows EXE klasörü ve portable ZIP üretin. Bu varsayılan olarak `TEST_ONLY` çıktısıdır; `EXE_OLUSTUR.bat --release` yayın kapısını zorunlu kılar ve `RELEASE_CANDIDATE` üretir. Doğrudan dağıtımdan önce ayrıca Authenticode imzalayıp doğrulayın.
-6. Store test paketi için `MSIX_OLUSTUR.bat 1.0.0.0`, yayın paketi için `MSIX_OLUSTUR.bat --release 1.0.0.0` kullanın. Windows SDK ve Partner Center kimlik bilgileri gerekir.
+**Local-first, open-source Windows 10/11 desktop PDF reader, editor, redactor, signer, OCR & Read Aloud studio — with no subscription.**
 
-## Windows yayın durumu
+*Yerel odaklı, açık kaynak (GNU AGPL-3.0-or-later), aboneliksiz Windows 10/11 PDF okuma, düzenleme, kalıcı karartma, dijital imza, OCR ve sesli okuma stüdyosu.*
 
-EXE ve MSIX aynı `QuantoriaPDFStudio.spec` paketleme tanımını kullanır. Uygulama **GNU AGPL-3.0-or-later** açık kaynak lisansıyla sunulur; yayın paketine tam `LICENSE` ve `THIRD_PARTY_NOTICES.txt` dahil edilir. `EXE_OLUSTUR.bat --release` ve `store\BUILD_MSIX.ps1 -Release` çalıştırmadan önce kamuya açık kaynak deposu (`--agpl-repo-url`), canlı Windows UI/kurtarma testi, Store deneme/satın alma testi ve WACK sonuçlarının `release_evidence.json` içine işlenmiş olması gerekir.
+<p>
+  <a href="https://apps.microsoft.com/detail/9P7L3C3Q7T46?cid=github">
+    <img src="https://img.shields.io/badge/Microsoft%20Store-15--Day%20Free%20Trial-0078D4?style=for-the-badge&logo=microsoftstore&logoColor=white" alt="Get it from Microsoft Store — 15-Day Free Trial" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-2ea043?style=for-the-badge" alt="License: AGPL-3.0-or-later" />
+  </a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=for-the-badge&logo=windows" alt="Windows 10/11 x64" />
+  <img src="https://img.shields.io/badge/UI%20Languages-8%20Languages-6f42c1?style=for-the-badge" alt="8 UI Languages" />
+  <img src="https://img.shields.io/badge/Tests-391%20passed-16a34a?style=for-the-badge" alt="Tests: 391 passed" />
+</p>
 
-## Çalışan kaynak kod kapsamı
+<p>
+  <a href="#screenshots">Screenshots</a> •
+  <a href="#key-features">Key Features</a> •
+  <a href="#türkçe-özet">Türkçe Özet</a> •
+  <a href="#run-or-build-from-source">Build from Source</a> •
+  <a href="https://sites.google.com/view/quantoria-labs/quantoria-pdf-studio-pro">Privacy Policy</a>
+</p>
 
-- **Farklı kaydet / Dışa aktar (Ctrl+Shift+S):** PDF kopyası, DOCX (düzen ve tablolar / görünümü koru / sade metin), TXT, HTML, PNG, JPEG, WebP ve sayfa başına TIFF; sayfa aralığı, görsel çözünürlüğü ve kalite seçimi. Word için düzenlenebilir tablo ve görsel aktarımı veya sayfa görüntüsü seçilebilir. Görüntü modunda içerik doğrudan düzenlenemez; HTML sade metindir. OCR yapılmaz.
-- **Belge Otopsisi:** paylaşım öncesi yerel inceleme, kişisel veri adayları, üstveri/ek/açıklama envanteri, bekleyen karartmalar, sayfaya gitme ve ham değer içermeyen JSON raporu. [Kullanım ve kapsam](./BELGE_OTOPSISI.md).
-- PDF açma, sürekli dikey kaydırma, görünür sayfaları yükleme, sekmeler, sayfa küçük resimleri, yakınlaştırma, arama ve yazdırma
-- Fareyle seçili metni Windows panosuna kopyalama, tek satırlık PDF metni değiştirme/silme (yeni dosyada), metin kutusu ve not ekleme
-- Gerçek PDF highlight / underline / strikeout / squiggly açıklamaları (seçili alan üzerinde)
-- Seçilen bölgeyi gerçek redaksiyonla kaldırma (yeni dosyada), sayfaya resim yerleştirme, üstveriyi temizleme ve kayıpsız yeniden kaydetme
-- Birleştirme, bölme, sayfa çıkarma, silme, sıralama, döndürme, numaralandırma, filigran, şifreleme, PDF/PNG/TXT dışa aktarma
+</div>
 
-## Quantoria Pro Profesyonel Araçları (Workspace 2.0)
+---
 
-- **Çoklu Uzmanlık Profilleri & Bento Başlangıç Ekranı:** `Genel Stüdyo`, `Hukuk & KVKK`, `Akademik & AI` ve `Teknik & Form` çalışma modları arasında tek tıkla geçiş; etkileşimli sürükle-bırak alanı ve seçili profile göre uyarlanan araç kartları.
-- **Komut Paleti (`Ctrl+Shift+P`) & Tek Tıkla Niş İş Akışları (Playbook):** Türkçe karakter-toleranslı hızlı komut/araç/yer imi/son belge arayıcısı ve Sözleşme Risk, KVKK Temizlik, Akademik AI+DOI ve Teknik Teslimat iş akışları (MD/JSON raporlu).
-- **Akıllı Blok Metin Düzenleyici ve Vektör Çizim:** PDF üzerinde sağ tık → `Bu bloğu düzenle…` veya önizlemeden blok seçerek çok satırlı paragrafları sistem fontları ve otomatik arka plan rengi eşleştirmesiyle düzenleme; dikdörtgen, daire, ok, çizgi ve serbest kalem çizimleri.
-- **Otomatik Form Alanı Algılama ve Toplu Üretim:** Çizgi, kutu ve onay işaretlerinden tek tıkla alan adaylarını tarama; etkileşimli önizleme penceresinden alan adı, etiket ve tür (`Metin`, `Onay Kutusu`, `İmza`) seçip PDF'ye ekleme; JSON/CSV form verisi aktarımı ve toplu mail-merge.
-- **4 Sekmeli Yan Panel:** Küçük Resimler, Yer İmleri düzenleme, Yorum düzenleme/Markdown-TXT-CSV dışa aktarma ve Gömülü Ek Yönetimi (`Dosya Ekle` / `Kaydet` / `Sil`).
-- **Görsel Sayfa Organizatörü ve PDF Sıkıştırma:** Sürükle-bırak sayfa sıralama, N-Up/kitapçık mühendisliği; Space Audit alan dağılımı ve DPI/JPEG görsel sıkıştırma.
-- **PAdES-B / PAdES-T ve Çevrimdışı LTV Denetimi:** Görünür imza damgası, DocMDP sertifikasyon düzeyleri, RFC 3161 TSA desteği, PDF `/DSS` LTV incelemesi ve JSON/TXT imza raporu dışa aktarma.
-- **Görsel PDF Diff, 2D Alan/Çevre Ölçümü, Preflight & PDF/A-2b ve Çevrimdışı AI Denetçisi:** Piksel fark haritası, çokgen alan/çevre ölçümü, tek tıkla PII karartma (*Sanitize & Ship*), çevrimdışı özet/Soru-Cevap ve 5 katmanlı Yapay Zeka İzi Denetçisi.
-- **İmza Kasası, Gelişmiş Birleştirme/Filigran Stüdyosu ve Oturum Yönetimi:** Kalıcı yerel imza kasası (`SignatureVault`), Türkçe UTF-8 özel vektör damgalar, sayfa aralıklı + yer imli gelişmiş birleştirme (`MergeStudioDialog`), canlı önizlemeli metin/görsel filigran (`WatermarkStudioDialog`), başlangıçta sabitlenen belgeler (`★`) ve isteğe bağlı oturum geri yükleme.
+## Screenshots
 
-## Açık sınırlamalar
+| Home Dashboard & Quick Playbooks | Multi-Tab Workspace & Studio Panel |
+| :---: | :---: |
+| <img src="store/listing/screenshots/en/01_home_dashboard.png" alt="Home Dashboard" /> | <img src="store/listing/screenshots/en/02_document_workspace_contract.png" alt="Document Workspace" /> |
+| **Offline Read Aloud & Sentence Highlight** | **High-Contrast Dark Reading Theme** |
+| <img src="store/listing/screenshots/en/03_read_aloud_speech_bar.png" alt="Read Aloud Speech Bar" /> | <img src="store/listing/screenshots/en/04_dark_theme_visual_catalog.png" alt="Dark Theme" /> |
 
-- Word düzeyinde **tüm sayfa paragraf yeniden akıtma** ve XFA/PDF içi JavaScript çalıştırma yoktur; PDF sabit sayfa düzenlidir.
-- Türkçe/İngilizce taranmış PDF OCR aracı vardır; fiziksel tarayıcı/TWAIN bağlantısı yoktur.
-- Word'e düzenlenebilir dönüşümde karmaşık sayfalarda düzen farklılıkları olabilir. XLSX tablo ve görüntü tabanlı PPTX aktarımı vardır. Yerel PFX/P12 PAdES-B/PAdES-T imzalama ve PDF/A-2b dönüştürme vardır; çevrimiçi OCSP/CRL iptal denetimi, akıllı kart, PDF/UA etiketleme ve bulut e-imza henüz tamamlanmadı.
-- Otomatik test paketi, canlı Windows masaüstü UI/kurtarma doğrulaması, WACK sertifikasyon testi (`PASS`), Microsoft Store 15 günlük deneme/satın alma akışı ve OSV bağımlılık CVE güvenlik taraması tamamlanmıştır; bağımsız üçüncü taraf sızma testi yapılmamıştır.
-- Karartma işlemlerinden sonra çıktıyı inceleyin. Üstveri temizleme gizlilik garantisi değildir; gömülü dosyalar ayrıca gözden geçirilmelidir.
-- Metin düzenlemede satır taşması ve font farklılıkları olabilir; kaynak dosya korunur.
+<p align="center">
+  <img src="store/listing/screenshots/en/05_tool_center.png" width="80%" alt="Unified Tool Center with 50+ PDF Tools" />
+</p>
 
-## Teknik yapı
+---
 
-`main.py` PySide6 arayüzü, `pdf_core.py` PDF sayfa ve metin araçları, `pro_tools.py` açıklama/redaksiyon/görsel ve üstveri işlevleri, `tests/` otomatik doğrulama.
+## Key Features
 
-## Lisans ve mağaza
+| Area | Highlights |
+| :--- | :--- |
+| **Reading & Workspace 2.0** | Multi-tab viewer, continuous / facing / **Split View**, **Light / Dark / Sepia / Night** reading filters, **Command Palette (`Ctrl+K`)**, reading progress & resume, pinned documents, session workspaces, non-blocking toast cards |
+| **Pages & Studio Tools** | **Pages sidebar right-click context menu**, `Ctrl`/`Shift` multi-select & smart **Save / Save order** button (`v1.0.1`), drag-and-drop **Grid Page Organizer**, range & bookmark **Merge Studio**, live-preview **Watermark Studio**, split/rotate/crop/N-Up/booklet/Bates |
+| **Editing, Annotations & Forms** | Block text editing, highlights/underlines/strikeouts/sticky notes, vector shapes, automatic interactive form field detection, JSON/CSV form import/export & batch mail-merge |
+| **Security & Digital Signatures** | AES-256 password protection, **permanent content redaction**, one-click **PII sanitization** (*Sanitize & Ship*), local **Signature Vault**, custom UTF-8 stamps, PFX/P12 **PAdES-B / PAdES-T** signing (HTTPS RFC 3161 TSA) & offline LTV inspection |
+| **Academic, Export & OCR** | Export to **DOCX** (layout/visual/text), **XLSX**, **PPTX**, HTML, TXT & PNG/JPEG/WebP/TIFF; **APA 7 table extractor** & one-click **APA 7 / BibTeX / RIS** citation copy; offline **TR/EN OCR**; pixel-level **Visual PDF Diff**; 2D area/perimeter measurement |
+| **8 Languages & Read Aloud** | Full UI in **Türkçe, English, Français, Español, 简体中文, 日本語, Português, العربية** (RTL-aware). Offline Windows Read Aloud skips running headers/footers with live sentence highlighting; instant **Translation Popover** & optional opt-in Neural TTS |
 
-Quantoria PDF Studio Pro, **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)** kapsamında özgür/açık kaynaklı yazılımdır (`LICENSE`). `PyMuPDF` AGPL-3.0, `PySide6` & `edge-tts` LGPL-3.0 (`--onedir`), gömülü `DejaVuSans` Bitstream Vera ve diğer yardımcı kütüphaneler MIT/BSD/Apache-2.0/MPL-2.0 ile lisanslıdır (`THIRD_PARTY_NOTICES.txt`). Microsoft Store paketi için Partner Center `IdentityName`/`Publisher` kimliği `release_evidence.json` içinde doğrulanmıştır.
+---
 
-## Arayüz dili
+## Install (Microsoft Store — 15-Day Free Trial)
 
-**Dil / Language** menüsünden **Türkçe** veya **English** seçin. Açık PDF sekmeleri korunarak menüler, araçlar, başlangıç ekranı, dışa aktarma kontrolleri ve yardım dili değişir. Seçim bu Windows kullanıcısı için sonraki açılışlarda hatırlanır. Dil paketleri yereldir; belge metni ve çıktı içeriği otomatik çevrilmez. İşletim sisteminin yerel dosya/yazdırma pencereleri sistem dilini kullanabilir.
+Download the signed, auto-updating Windows 10/11 (x64) MSIX package from the Microsoft Store:
 
-## Genişletilmiş yerel araçlar
+👉 **[Quantoria PDF Studio Pro on Microsoft Store](https://apps.microsoft.com/detail/9P7L3C3Q7T46?cid=github)**
 
-Araçlar → Tüm araçlar ile araç merkezini; Ctrl+K ile tercihleri açın. Yeni özellikler: Türkçe/İngilizce yerel OCR, form alanı hazırlama/doldurma, görsel imza, PDF damgaları, ölçekli 2D mesafe ölçümü, sesli okuma, tam ekran sunum, son kullanılanlar ve görüntüleme geçmişi, favoriler ve kayıtlı toplu iş akışları. XLSX çıktısı algılanan tablolardan oluşur; PPTX sayfa görüntüleridir. Görsel imza sertifikalı imza değildir.
+- **Model:** 15-day time-limited free trial + one-time purchase (**no recurring subscription**).
+- **Source Code:** Complete corresponding source code is published here under **GNU AGPL-3.0-or-later**.
 
-Desteklenen tüm özelliklerin gerçek kapsamını ve sınırlarını [OZELLIK_KAPSAMI.md](OZELLIK_KAPSAMI.md) açıklar. Kaynak sürüm için BASLAT.bat kullanılır; eski EXE bu değişiklikleri kendiliğinden içermez.
+---
 
-Araçlar menüsünde **Kalıcı PDF dizini** ve **Sertifikalar ve dijital imza** bulunur. Dizin PDF metinlerini yerel SQLite dosyasında saklar; klasörleri değişikliklerden sonra güncelleyin. İmza aracı yeni dosyaya yazar ve mevcut çıktının üzerine yazmaz. PFX/P12 parolası saklanmaz. Doğrulama çevrimdışıdır; OCSP/CRL ve zaman damgası hizmeti içermez.
+## Türkçe Özet
 
-## Lisans ve paketler
+**Quantoria PDF Studio Pro (`v1.0.1`)**, Windows 10/11 için geliştirilmiş yerel odaklı, açık kaynak (**GNU AGPL-3.0-or-later**) ve aboneliksiz bir masaüstü PDF çalışma alanıdır.
 
-Satış sürümü Microsoft Store içindir: 15 günlük Store denemesi ve ardından tek seferlik satın alma. Ücret ve bitiş tarihi Store’dan alınır; satın alma Microsoft’un ödeme ekranında yapılır. **Yardım → Lisans ve paketler** ekranında satın alma ve lisansı yenileme bulunur. Store paketi yerel lisans dosyası veya yerel deneme sayacından erişim açmaz. Partner Center kimliği, fiyatlandırma ve gerçek Store kurulumu testi yayından önce tamamlanmalıdır. [Microsoft Store kurulumu](store/MICROSOFT_STORE_KURULUM.md).
+- **Okuma ve Çalışma Alanı:** Sekmeli görüntüleyici, sürekli/çift sayfa ve **Bölünmüş Görünüm (Split View)**, **Sepya / Gece Okuma** kağıt filtreleri, **Komut Paleti (`Ctrl+K`)**, kaldığı sayfadan devam etme, çalışma oturumu kaydetme ve sağ altta kilitlemeyen bildirim kartları.
+- **Sayfa Yönetimi (`v1.0.1`):** Sol **Sayfalar** panelinde küçük resim **sağ tık menüsü** (döndür, boş/PDF sayfası ekle, çoğalt, dışa aktar, yan bölmede aç, sil, kaydet), `Ctrl`/`Shift` ile çoklu seçim ve sürüklenen yeni sırayı tek tıkla kaydeden akıllı **Kaydet / Sıralamayı kaydet** butonu; ayrıca **Görsel Sayfa Düzenleyici**, **Gelişmiş Birleştirme Stüdyosu** ve canlı önizlemeli **Filigran Stüdyosu**.
+- **Düzenleme, Form ve Akademik Araçlar:** Blok metin düzenleme, vurgulama/alt çizgi/not/vektör çizimler, etkileşimli PDF form algılama ve CSV/JSON toplu doldurma, **APA 7 tablo çıkarıcı**, tek tıkla **APA 7 / BibTeX / RIS** alıntı & kaynakça kopyalama ve **tek tıkla anlık çeviri kartı (Popover)**.
+- **Güvenlik ve Dijital İmza:** AES-256 parola koruması, **kalıcı karartma (redaksiyon)**, tek tıkla **PII / üstveri temizliği** (*Sanitize & Ship*), yerel **İmza/Damga Kasası**, PFX/P12 ile **PAdES-B / PAdES-T** (HTTPS RFC 3161 TSA) imzalama ve çevrimdışı LTV denetimi.
+- **Dışa Aktarma, OCR ve 8 Dilde Sesli Okuma:** DOCX / XLSX / PPTX / TXT / HTML / PNG / JPEG / WebP / TIFF dışa aktarma, çevrimdışı TR/EN OCR, piksel düzeyinde görsel PDF farkı haritası, 2B alan/çevre ölçümü, 8 dilde arayüz ve üst/alt bilgi atlayan çevrimdışı Windows sesli okuma.
+- **Gizlilik ve İsteğe Bağlı Çevrimiçi Araçlar:** Tüm temel belge işlemleri ve yerel sesli okuma cihazınızda çalışır. İsteğe bağlı çevrimiçi özellikler (Neural TTS, çevrimiçi çeviri, Crossref DOI sorgusu, HTTPS TSA) yalnızca kullanıcının açık işlemi ve onayıyla çalışır.
 
-## Ek arayüz dilleri
+Ayrıntılı özellik ve sınır dökümü için: [OZELLIK_KAPSAMI.md](OZELLIK_KAPSAMI.md) • [BELGE_OTOPSISI.md](BELGE_OTOPSISI.md) • [Gizlilik Politikası](https://sites.google.com/view/quantoria-labs/quantoria-pdf-studio-pro)
 
-Dil menüsünde Türkçe, English, Français, Español, 简体中文 (Basitleştirilmiş Çince), 日本語, Português ve العربية bulunur. Seçim kalıcıdır; açık belge içeriği ve form değerleri çevrilmez. Arapça arayüz sağdan sola yerleşir; PDF sayfaları aynalanmaz. Tüm 5 çalışma alanı şeridi (`Dosya`, `Düzenle`, `Sayfalar`, `İncele`, `Güvenlik`), ana menüler, başlangıç ekranı ve temel iletişim kutuları desteklenen 8 dile çevrilir; henüz çevrilmemiş gelişmiş açıklamalar İngilizceye döner. Çince/Japonca için kurulu Windows CJK fontları tercih edilir.
+---
 
-## Dile uygun sesli okuma
+## Known Limitations / Açık Sınırlamalar
 
-Varsayılan **Yerel (Çevrimdışı)** sesli okuma, metnin dilini sayfa bazında cihazda algılar ve Türkçe, İngilizce, Fransızca, İspanyolca, Çince, Japonca, Portekizce veya Arapça için kurulu Windows sesini (`WinRT` / `SAPI`) seçer; üst/alt sayfa bilgileri ile gezinme şeritlerini otomatik olarak atlar ve okunan cümleyi sayfada vurgular. İlgili ses yoksa okuma durur ve ses paketi yüklenmesi istenir; bu yerel modda metin internete gönderilmez. İsteğe bağlı **Neural Stüdyo (Çevrimiçi)** modu ve MP3/WAV Sesli Kitap dışa aktarma özelliği ise yalnızca kullanıcının açık veri aktarımı onayından sonra Microsoft Neural TTS hizmetini kullanır. Ctrl+K → Sesli okuma bölümünden motor, dil, hız ve atıf filtresi (`Cümle sonundaki kaynak atıflarını okuma`) yönetilebilir.
+- Full Word-style whole-page reflow, legacy XFA forms, and embedded PDF JavaScript execution are not supported.
+- Offline PFX/P12 PAdES-B/PAdES-T signing and PDF/A-2b export are supported; online OCSP/CRL revocation checks, smart cards, PDF/UA tagging, and cloud e-signatures are not yet implemented.
+- Automated tests (`391 passed`), live Windows UI/recovery checks, WACK certification (`PASS`), Microsoft Store trial/purchase verification, and OSV dependency CVE audit (`0` vulnerabilities across `85` packaged dependencies — [security_audit_report.json](store/security_audit_report.json)) have been completed. No independent third-party penetration test has been conducted.
+- Always review redacted output files manually. Metadata sanitization and heuristic AI-trace findings are decision-support aids, not absolute legal or security guarantees.
 
-PDF üzerinde Ctrl basılıyken fare tekerleğini kendinize doğru çevirmek yakınlaştırır, ileri çevirmek uzaklaştırır. Ctrl olmadan normal kaydırma sürer. Yakınlaştırma %25–%400 aralığındadır ve üstteki yüzde alanına yansır.
+---
 
-Geliştirme sırasında BASLAT.bat tüm uygulanmış yerel özellikleri süre ve lisans sınırı olmadan açar. Pencere başlığında geliştirme modu belirtilir. Paketlenmiş müşteri EXE’sinde bu mod kullanılamaz; 15 günlük deneme ve lisans zorunluluğu korunur.
+## Run or Build from Source
+
+```bat
+:: 1. Install dependencies (Python 3.11 / 3.12 on Windows 10/11)
+KUR_WINDOWS.bat
+
+:: 2. Run from source (development mode)
+BASLAT.bat
+
+:: 3. Run automated test suite
+TEST_ET.bat
+
+:: 4. Build Windows EXE bundle (release gate verified)
+EXE_OLUSTUR.bat --release
+
+:: 5. Build Microsoft Store MSIX package (requires Windows SDK)
+MSIX_OLUSTUR.bat --release 1.0.1.0
+```
+
+### Architecture Overview
+- `main.py` — PySide6 desktop shell, workspace ribbons, split view, command palette & dialogs
+- `ui_document_tab.py` — Interactive PDF canvas, virtual rendering, 4-tab sidebar (Pages context menu, Bookmarks, Comments, Attachments)
+- `pdf_core.py` & `pro_tools.py` — Page engineering, text extraction, annotations, redaction & metadata tools
+- `pades_timestamp.py` & `certificate_tools.py` — PFX/P12 PAdES-B/T digital signing (HTTPS RFC 3161 TSA)
+- `tests/` — Automated pytest regression, security, IP-compliance & 8-language suite (`391 passed`)
+
+---
+
+## License & Legal Notices
+
+**Quantoria PDF Studio Pro** is free and open-source software licensed under the **[GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)](LICENSE)**.
+
+- `PyMuPDF` (`fitz`): GNU AGPL-3.0 (compatible with this repository's AGPL-3.0-or-later license)
+- `PySide6` / `shiboken6` & `edge-tts`: LGPL-3.0 (dynamically packaged via `--onedir`)
+- `pypdf`, `pypdfium2`, `ReportLab`, `pyHanko`, `pdf2docx`, `python-docx`, `python-pptx`, `openpyxl`, `cryptography`, `Pillow`, `NumPy`, `winrt-*`: BSD / Apache-2.0 / MIT / MPL-2.0
+- Bundled `DejaVuSans` font: Bitstream Vera / Arev license ([assets/DEJAVU_LICENSE.txt](assets/DEJAVU_LICENSE.txt))
+- Bundled OCR models (`eng`, `tur`): Apache-2.0 ([assets/tessdata/LICENSE](assets/tessdata/LICENSE))
+- Original vector icons: CC0-1.0 ([ICONS_LICENSE.md](ICONS_LICENSE.md))
+- Complete notices: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)
+
+*Quantoria PDF Studio Pro is independent software compatible with ISO 32000 and ISO 19005-2 (PDF/A-2b) standards and is not affiliated with any third-party PDF vendor.*
