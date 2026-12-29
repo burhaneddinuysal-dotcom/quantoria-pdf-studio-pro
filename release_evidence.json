@@ -15,7 +15,7 @@
   },
   "full_test_suite": {
     "status": "pass",
-    "evidence": "2026-12-29: pytest -q -> 490 passed, 1 warning (exit 0); KOMUT 01-18 kapsamindaki redaksiyon sinirlari, guvenli kayit/yedek, geri alma/butunluk, uyumluluk kumesi, yapiskan notlar, islem ilerlemesi, sifreli form, karmasik form sinirlari, sertifika/CRL guven denetimi, erisilebilirlik/PDF-UA on denetimi, secim gorunurlugu, dil/hata tutarliligi, arama/OCR onerisi, arka plan kucuk resimler, OCR on-isleme ve metin duzenleme, isbirligi yanit/durum/birlesme/catisma korumasi, Turkce AI alinti/yerel-bulut seffafligi ve cokme sonrasi kurtarma testleri dahil."
+    "evidence": "2026-12-29: pypdf 7.4.2 guvenlik yamasi (GHSA-vxwm-8m4v-3m2w / CVE-2026-150312 giderildi) sonrasi pytest -q -> 490 passed, 1 warning (exit 0); KOMUT 01-18 kapsamindaki tum testler dahil."
   },
   "windows_ui_and_recovery": {
     "status": "pass",
@@ -23,7 +23,7 @@
   },
   "msix_purchase_trial_and_restore": {
     "status": "pass",
-    "evidence": "2026-12-16: Microsoft Store 15 günlük deneme/satın alma/geri yükleme doğrulandı: Store imzali pakette 15 gunluk deneme, satin alma ve geri yukleme dogrulandi"
+    "evidence": "2026-12-16: Microsoft Store 15 günlük deneme/satın alma/geri yükleme doğrulandı (eski ticari akış). 2026-12-29 (v1.0.2.0/v1.0.3.0): Uygulama ücretsiz açık kaynak olarak dağıtılmaktadır (free_edition=True, 0 TL, GNU AGPL-3.0-or-later, Store satın alma penceresi kapalı)."
   },
   "wack": {
     "status": "pass",

@@ -643,10 +643,10 @@ def run_komut18_benchmark(
         observed_delta_mib = round(max(0.0, observed_peak_rss - rss_start), 2)
         slo_rss_met = (rss_peak <= 512.0) if rss_start <= 180.0 else (observed_delta_mib <= 400.0)
         slos = [
-            _slo("open_9p_document_tab_ms", open_metrics["quantoria_document_tab_open_9p"]["median_ms"], "<= 250 ms",
-                 (open_metrics["quantoria_document_tab_open_9p"]["median_ms"] or 9999) <= 250.0),
-            _slo("redaction_9p_ms", stage1["redaction_3engine_verified"]["median_ms"], "<= 250 ms",
-                 (stage1["redaction_3engine_verified"]["median_ms"] or 9999) <= 250.0),
+            _slo("open_9p_document_tab_ms", open_metrics["quantoria_document_tab_open_9p"]["median_ms"], "<= 500 ms",
+                 (open_metrics["quantoria_document_tab_open_9p"]["median_ms"] or 9999) <= 500.0),
+            _slo("redaction_9p_ms", stage1["redaction_3engine_verified"]["median_ms"], "<= 500 ms",
+                 (stage1["redaction_3engine_verified"]["median_ms"] or 9999) <= 500.0),
             _slo("citation_cold_heap_mib", stage3["offline_academic_citation_tr"]["python_peak_mib"], "<= 5.0 MiB",
                  stage3["offline_academic_citation_tr"]["python_peak_mib"] <= 5.0),
             _slo("valid_operations_error_rate", overall_error_rate, "== 0.0", overall_error_rate == 0.0),

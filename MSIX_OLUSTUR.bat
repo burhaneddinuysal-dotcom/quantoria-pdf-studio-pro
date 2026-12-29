@@ -7,7 +7,7 @@ if /i "%~1"=="--release" (
  set "BUILD_MODE=-Release"
  set "VERSION=%~2"
 )
-if not defined VERSION set "VERSION=1.0.0.0"
+if not defined VERSION set "VERSION=1.0.3.0"
 if not "%BUILD_MODE%"=="-Release" echo TEST PAKETI: release kapisi gecilmeden dagitilamaz.
 echo Partner Center Package/Identity degerleri gerekli.
 set /p IDNAME=Package Identity Name: 

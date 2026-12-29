@@ -1,7 +1,26 @@
-# Workspace 1.2 — Seçim bağlam menüsü
+# Quantoria PDF Studio Pro — Sürüm Notları
 
-Seçili PDF metni üzerinde sağ tık menüsü: kopyala, temel HTML ile kopyala, TXT dışa aktar, mevcut metni değiştir, vurgula, üstünü çiz, değiştirme önerisi notu, yapışkan not, yer imi ve HTTPS bağlantısı. Mevcut kesme/silme/yapıştırma korunmuştur.
+## v1.0.3.0 (2026-12-29)
 
-**Sınırlar:** Biçimlendirmeyle kopyalama temel HTML üretir; PDF'nin tam font/geometri yapısını Word'e birebir taşımaz. Değiştirme önerisi notu orijinal metni değiştirmez. Yer imi sayfa düzeyindedir. Bağlantı, seçili alan üzerinde tıklanabilir bir URI anotasyonudur. Seçili metin gerektiren öğeler seçimsiz durumda pasiftir.
+- **Güvenlik Yaması (`pypdf 7.4.2`):** `pypdf 7.1.1` sürümündeki yüksek öncelikli CMap bellek tüketimi açığı (`GHSA-vxwm-8m4v-3m2w` / `CVE-2026-150312`) giderildi; `requirements.txt` alt sınırı `pypdf[crypto]>=7.2,<8` olarak güncellendi ve OSV bağımlılık taraması yenilendi (`0` yüksek/erişilebilir zafiyet; `Pillow 13.0.0` `ImageMath` bildirimi kod tabanında kullanılmıyor).
+- **Redaksiyon Güvenliği (KOMUT 01):** Kelime sınırı hassasiyetiyle komşu satır koruması ve **İşaretle / Önizle / Uygula** adımları ayrıldı; varsayılan olarak yeni kopya oluşturma ve çıktı doğrulama eklendi.
+- **Güvenli Kayıt, Geri Alma ve Kurtarma (KOMUT 02–03, 18):** Hedef dosya onayı, SHA-256 yedekleme, çökme sonrası kurtarma kopyası, canlı oturum kontrol noktası ve harici değişiklik/çakışma uyarısı eklendi.
+- **Uyumluluk, Formlar ve Güven Denetimi (KOMUT 04, 07–10):** Çok motorlu PDF uyumluluk test kümesi, AES-256 şifreli form uyumluluğu, karmaşık form (XFA/JS) sınır beyanı, çevrimdışı CRL/DSS sertifika güven denetimi ve PDF/UA erişilebilirlik ön denetimi tamamlandı.
+- **Notlar, Arama, Seçim ve Performans (KOMUT 05–06, 11–14):** Yapışkan not yönetimi, arka plan işlem ilerlemesi, yüksek kontrastlı metin seçimi, TR/EN dil ve hata mesajı tutarlılığı, OCR önerili arama ve arka planda kademeli küçük resim üretimi eklendi.
+- **Gelişmiş OCR ve Metin Düzenleme (KOMUT 15):** Düşük kaliteli tarama temizleme, otomatik eğiklik düzeltme (deskew), iki sütunlu okuma sırası ve metin düzenlemede özgün yazı tipi koruma / taşma denetimi iyileştirildi.
+- **İşbirliği ve Akademik / AI Araçları (KOMUT 16–17):** ISO 32000-1 yanıt zincirli yorumlar, inceleme durumu, revizyon geçmişi ve PDF yorum birleştirme; Türkçe/İngilizce alıntı-kaynakça çıkarımı, sayfa atlamalı AI alıntıları ve şeffaf yerel/bulut veri bildirimi eklendi.
+- **Doğrulama:** `490 passed` otomatik test, paketli EXE manifest/kurtarma/soğuk başlatma duman testi geçti. WACK ve etkileşimli canlı UI onayı en son `v1.0.0.0` (`2026-12-16`) üzerinde alınmış olup `v1.0.3.0` MSIX için yeniden çalıştırılması önerilir.
 
-Tüm düzenlemeler uygulamanın mevcut aynı dosyaya kaydetme ve oturum içi geri alma zincirine bağlanmıştır. Kaynak PDF'nin yedeğini alın.
+## v1.0.2.0 (2026-12-25)
+
+- Windows yazdırma sırasında yaşanan GIL donması ve GDI kırpılma sorunu giderildi.
+- Ücretsiz ve açık kaynak (`GNU AGPL-3.0-or-later`, `free_edition=True`) dağıtım modeline geçildi; açılışta görünen Microsoft Store satın alma/deneme penceresi kaldırıldı.
+
+## v1.0.1.0 (2026-12-24)
+
+- Sol **Sayfalar** paneline küçük resim sağ tık bağlam menüsü, `Ctrl`/`Shift` ile çoklu seçim ve sürüklenen yeni sayfa sırasını tek tıkla kaydeden **Kaydet / Sıralamayı kaydet** butonu eklendi.
+
+## v1.0.0.0 (2026-12-16)
+
+- İlk Microsoft Store (`QuantoriaLabs.QuantoriaPDFStudioPro`) sürümü yayınlandı.
+- WACK sertifikasyonu (`PASS`), canlı Windows masaüstü UI ve kurtarma doğrulaması (`2026-12-16`) tamamlandı.

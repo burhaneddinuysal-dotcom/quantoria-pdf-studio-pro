@@ -44,17 +44,17 @@ def result(active=True, trial=False, expiration=None):
     return SimpleNamespace(is_active=active, is_trial=trial, expiration_date=expiration)
 
 
-@pytest.mark.parametrize("state,allowed", [
-    (StoreLicense(), False),
-    (StoreLicense(True), True),
-    (StoreLicense(False), False),
-    (StoreLicense(True, True, datetime.now(timezone.utc)+timedelta(days=3)), True),
-    (StoreLicense(True, True, datetime.now(timezone.utc)-timedelta(seconds=1)), False),
-    (StoreLicense(True, True), False),
-    (StoreLicense(True, True, datetime(2020,1,1)), False),
+@pytest.mark.parametrize("factory,allowed", [
+    (lambda: StoreLicense(), False),
+    (lambda: StoreLicense(True), True),
+    (lambda: StoreLicense(False), False),
+    (lambda: StoreLicense(True, True, datetime.now(timezone.utc)+timedelta(days=3)), True),
+    (lambda: StoreLicense(True, True, datetime.now(timezone.utc)-timedelta(seconds=1)), False),
+    (lambda: StoreLicense(True, True), False),
+    (lambda: StoreLicense(True, True, datetime(2020,1,1)), False),
 ])
-def test_only_store_entitlement_grants_access(state, allowed):
-    assert state.access().allowed is allowed
+def test_only_store_entitlement_grants_access(factory, allowed):
+    assert factory().access().allowed is allowed
 
 
 def test_store_mode_never_uses_local_trial_or_signed_setting(tmp_path, monkeypatch):

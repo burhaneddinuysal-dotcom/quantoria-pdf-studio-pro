@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-12-15T22:47:40.711091+00:00",
+  "timestamp_utc": "2026-12-29T18:42:07.317168+00:00",
   "source": "https://api.osv.dev/v1/querybatch",
   "checked_package_count": 85,
   "excluded_non_packaged_or_dev": [
@@ -44,10 +44,24 @@
     "weasel"
   ],
   "patched_packages": {
+    "cryptography": "51.0.1",
     "pillow": "13.0.0",
-    "cryptography": "51.0.1"
+    "pypdf": "7.4.2"
   },
-  "vulnerability_count": 0,
-  "vulnerabilities": [],
-  "status": "PASS"
+  "vulnerability_count": 1,
+  "reachable_vulnerability_count": 0,
+  "vulnerabilities": [
+    {
+      "package": "pillow",
+      "version": "13.0.0",
+      "ids": [
+        "GHSA-rr9w-vmjp-9cg9"
+      ],
+      "severity": "MODERATE",
+      "upstream_fix_available": false,
+      "reachable": false,
+      "triage": "PIL.ImageMath is not imported or called anywhere in Quantoria PDF Studio Pro; Pillow 13.0.0 is the latest PyPI release."
+    }
+  ],
+  "status": "PASS_WITH_NON_REACHABLE_ADVISORY"
 }
