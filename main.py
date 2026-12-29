@@ -31,7 +31,12 @@ from pro_tools import (
     compute_safe_redaction_rects, optimize_pdf, place_image, redact_area, redact_areas,
     verify_redaction_output,
 )
-from pdf_core import merge, merge_advanced, extract, delete_pages, rotate, encrypt, metadata, parse_pages, reorder, split_every, add_note, export_text, images_to_pdf, pdf_to_images, add_text_box, add_watermark, add_watermark_advanced, add_page_numbers, replace_text_at, find_word_at, search_words, words_on_page, selected_word_range, insert_text_at
+from pdf_core import (
+    merge, merge_advanced, extract, delete_pages, rotate, encrypt, metadata, parse_pages,
+    reorder, split_every, add_note, export_text, images_to_pdf, pdf_to_images, add_text_box,
+    update_text_box, delete_text_box, add_watermark, add_watermark_advanced, add_page_numbers,
+    replace_text_at, find_word_at, search_words, words_on_page, selected_word_range, insert_text_at,
+)
 
 from ui_theme import STYLE, DARK_STYLE, command_icon, language_badge_icon, set_icon_theme
 from original_icons import section_icon
@@ -1219,11 +1224,20 @@ class MainWindow(QMainWindow):
 
     def _ribbon_defaults(self):
         return {
-            'Dosya': ['open', 'create_pdf', 'merge', 'from_images', 'print', 'save_as'],
-            'Düzenle': ['copy', 'cut', 'paste', 'replace_sel', 'block_edit', 'text_box', 'highlight', 'underline', 'vector', 'insert_image'],
-            'Sayfalar': ['organize_pages', 'insert_blank', 'insert_pdf', 'delete_pages', 'dup_pages', 'move_pages', 'reorder', 'rotate', 'export_pages', 'page_eng'],
-            'İncele': ['audit', 'ai_trace', 'highlight_ai', 'ai_assistant', 'document_translate', 'inspect', 'batch_search', 'compare', 'split_view', 'metadata'],
-            'Güvenlik': ['audit', 'ai_trace', 'highlight_ai', 'sanitize_ship', 'security_center', 'redact', 'pii_redact', 'compress', 'preflight'],
+            'Dosya': ['open', 'save_as', 'print', 'merge', 'ocr'],
+            'Düzenle': ['text_box', 'block_edit', 'highlight', 'underline', 'insert_image', 'copy'],
+            'Sayfalar': ['organize_pages', 'rotate', 'delete_pages', 'insert_blank', 'export_pages'],
+            'İncele': ['find', 'split_view', 'compare', 'ai_assistant', 'audit'],
+            'Güvenlik': ['redact', 'pii_redact', 'protect', 'sanitize_ship', 'security_center'],
+        }
+
+    def _ribbon_secondary_defaults(self):
+        return {
+            'Dosya': ['create_pdf', 'from_images'],
+            'Düzenle': ['cut', 'paste', 'replace_sel', 'vector', 'bookmarks'],
+            'Sayfalar': ['insert_pdf', 'dup_pages', 'move_pages', 'reorder', 'page_eng', 'bates'],
+            'İncele': ['document_translate', 'ai_trace', 'highlight_ai', 'inspect', 'batch_search', 'metadata'],
+            'Güvenlik': ['clear_meta', 'compress', 'optimize', 'preflight'],
         }
 
     def _ribbon_custom_map(self):
@@ -1270,8 +1284,33 @@ class MainWindow(QMainWindow):
                 if added > 0 and key in breaks:
                     self.ribbon.addSeparator()
                 label, callback = catalog[key]
-                self._action(self.ribbon, label, callback)
+                act = self._action(self.ribbon, label, callback)
+                btn = self.ribbon.widgetForAction(act)
+                if btn is not None:
+                    btn.setAccessibleName(tr(label))
+                    btn.setToolTip(tr(label))
                 added += 1
+        primary_set = set(keys)
+        secondary_keys = [
+            sk for sk in self._ribbon_secondary_defaults().get(group, [])
+            if sk in catalog and sk not in primary_set
+        ]
+        if secondary_keys:
+            more_menu = QMenu(self.ribbon)
+            for sk in secondary_keys:
+                slabel, scb = catalog[sk]
+                sact = more_menu.addAction(command_icon(sk), tr(slabel))
+                sact.setData(sk)
+                sact.triggered.connect(scb)
+            more_btn = QToolButton(self.ribbon)
+            more_btn.setObjectName('ribbonMoreBtn')
+            more_btn.setText(tr('Diğer'))
+            more_btn.setAccessibleName(tr('Diğer araçlar'))
+            more_btn.setToolTip(tr('Diğer araçlar'))
+            more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            more_btn.setMenu(more_menu)
+            more_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            self.ribbon.addWidget(more_btn)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.ribbon.addWidget(spacer)
@@ -3377,12 +3416,69 @@ class MainWindow(QMainWindow):
 
     @requires_pro
     def insert_text_box(self):
-        tab=self.require()
-        if not tab: return
-        value,ok=QInputDialog.getMultiLineText(self,'Metin kutusu',f'{tab.index+1}. sayfaya eklenecek metin:','')
-        if ok and value.strip():
-            output=self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem+'_metin_kutusu.pdf')))
-            if output: self._run_op('Metin kutusu',add_text_box,tab.path,tab.index,value,output,password=tab.password)
+        tab = self.require()
+        if not tab:
+            return
+        from text_box_dialog import TextBoxStudioDialog
+        dlg = TextBoxStudioDialog(tab.path, tab.index, tab.password, parent=self)
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            payload = dlg.result_payload()
+        finally:
+            dlg.deleteLater()
+        if not payload:
+            return
+        act = payload.get('action')
+        if act == 'add':
+            output = self._prepare_safe_save('Metin ekleme', '_metin')
+            if output:
+                self._run_op(
+                    'Metin ekleme',
+                    add_text_box,
+                    tab.path,
+                    tab.index,
+                    payload['text'],
+                    output,
+                    password=tab.password,
+                    rect=payload['rect'],
+                    fontsize=payload['fontsize'],
+                    color=payload['color'],
+                    bg_color=payload['bg_color'],
+                    bg_opacity=payload['bg_opacity'],
+                    verify=True,
+                )
+        elif act == 'update':
+            output = self._prepare_safe_save('Metin kutusu düzenleme', '_metin')
+            if output:
+                self._run_op(
+                    'Metin kutusu düzenleme',
+                    update_text_box,
+                    tab.path,
+                    tab.index,
+                    payload['box_id'],
+                    output,
+                    text=payload['text'],
+                    rect=payload['rect'],
+                    fontsize=payload['fontsize'],
+                    color=payload['color'],
+                    bg_color=payload['bg_color'],
+                    bg_opacity=payload['bg_opacity'],
+                    password=tab.password,
+                    verify=True,
+                )
+        elif act == 'delete':
+            output = self._prepare_safe_save('Metin kutusu silme', '_metin')
+            if output:
+                self._run_op(
+                    'Metin kutusu silme',
+                    delete_text_box,
+                    tab.path,
+                    tab.index,
+                    payload['box_id'],
+                    output,
+                    password=tab.password,
+                )
 
     @requires_pro
     def watermark_document(self):
@@ -3559,6 +3655,7 @@ class MainWindow(QMainWindow):
 
         tab.active_page_changed.connect(_on_tab_active_page_changed)
         tab.redaction_apply_requested.connect(self.apply_staged_redactions)
+        tab.dirty_changed.connect(lambda _d, t=tab: self._sync_tab_dirty_label(t))
         tab.bookmarks_edit_requested.connect(self.edit_bookmarks_dialog)
         tab.thumb_action_requested.connect(
             lambda action, page, pages, t=tab: self._handle_thumb_action(t, action, page, pages)
@@ -3604,9 +3701,58 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{tr('Çökme kurtarma kopyası algılandı')}: {rec_list[0].name}", 6000)
         return tab
 
-    def close_tab(self, index):
+    def _sync_tab_dirty_label(self, tab):
+        idx = self.tabs.indexOf(tab)
+        if idx <= 0:
+            return
+        base = Path(tab.path).name
+        is_dirty = bool(hasattr(tab, 'is_dirty') and tab.is_dirty())
+        self.tabs.setTabText(idx, f"● {base}" if is_dirty else base)
+
+    def _confirm_close_dirty_tab(self, tab) -> str:
+        if not isinstance(tab, DocumentTab) or not (hasattr(tab, 'is_dirty') and tab.is_dirty()):
+            return 'discard'
+        reasons = '\n'.join(f'• {r}' for r in tab.dirty_reasons())
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(tr('Kaydedilmemiş değişiklikler'))
+        box.setText(
+            f"{tr('Dosya')}: {Path(tab.path).name}\n\n"
+            f"{reasons}\n\n"
+            f"{tr('Kaydedilmemiş değişiklikleriniz var. Çıkmadan önce ne yapmak istersiniz?')}"
+        )
+        btn_save = box.addButton(tr('Kaydet'), QMessageBox.ButtonRole.AcceptRole)
+        btn_discard = box.addButton(tr('Vazgeç'), QMessageBox.ButtonRole.DestructiveRole)
+        btn_cancel = box.addButton(tr('İptal'), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(btn_cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is btn_cancel or clicked is None:
+            return 'cancel'
+        if clicked is btn_discard:
+            if hasattr(tab, 'clear_redaction_marks'):
+                tab.clear_redaction_marks()
+            tab.clear_dirty()
+            return 'discard'
+        if clicked is btn_save:
+            idx = self.tabs.indexOf(tab)
+            if idx > 0:
+                self.tabs.setCurrentIndex(idx)
+            if tab.has_unsaved_thumb_order():
+                self.save_reordered()
+            elif tab.pending_redaction_count() > 0:
+                self.apply_staged_redactions()
+            else:
+                self.save_as()
+            return 'saved' if not tab.is_dirty() else 'cancel'
+        return 'cancel'
+
+    def close_tab(self, index, *, prompt_dirty: bool = True):
         if index == 0: return
         tab = self.tabs.widget(index)
+        if prompt_dirty and isinstance(tab, DocumentTab) and hasattr(tab, 'is_dirty') and tab.is_dirty():
+            if self._confirm_close_dirty_tab(tab) == 'cancel':
+                return False
         if isinstance(tab, DocumentTab):
             self.preference_store.remember_view(tab.path, tab.index, tab.zoom, len(tab.pdf))
             if self.speech_reader is not None:
@@ -3618,6 +3764,7 @@ class MainWindow(QMainWindow):
         tab.deleteLater()
         if hasattr(self, 'home') and hasattr(self.home, 'refresh_recent'):
             self.home.refresh_recent()
+        return True
 
     def _update_workspaces_menu(self):
         menu = getattr(self, 'workspaces_menu', None)
@@ -4073,6 +4220,22 @@ class MainWindow(QMainWindow):
             return 'backup_inplace'
         return 'cancel'
 
+    def _check_signed_before_inplace(self, tab, title: str) -> bool:
+        """Warn explicitly before modifying a digitally signed PDF in-place."""
+        st = getattr(tab, 'signed_status', None)
+        if not isinstance(st, dict) or not st.get('is_signed'):
+            return True
+        ans = QMessageBox.warning(
+            self,
+            tr('Dijital imza uyarısı'),
+            f"{tr('Dosya')}: {Path(tab.path).name}\n\n"
+            f"{tr('Belge değiştirilirse mevcut dijital imza geçersiz olur')}.\n"
+            f"{tr('Kaynağın yedeğini al veya yeni kopya oluşturmanız önerilir.')}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return ans == QMessageBox.StandardButton.Yes
+
     def _edit_output(self, suggested, *, _conflict_checked: bool = False):
         """PDF düzeltmelerinde kullanıcıya farklı kaydet sorulmaz.
 
@@ -4081,6 +4244,8 @@ class MainWindow(QMainWindow):
         """
         tab = self.current()
         if tab is None:
+            return None
+        if not _conflict_checked and not self._check_signed_before_inplace(tab, 'Kaydetme'):
             return None
         if not _conflict_checked and hasattr(tab, 'has_external_modification') and tab.has_external_modification():
             choice = self._resolve_external_conflict(tab, 'Kaydetme')
@@ -4296,7 +4461,7 @@ class MainWindow(QMainWindow):
             tab = self.tabs.widget(index)
             if isinstance(tab, DocumentTab) and Path(tab.path).resolve() == source:
                 snapshot.append((tab.index, tab.zoom, tab.password))
-                self.close_tab(index)
+                self.close_tab(index, prompt_dirty=False)
         split_snapshot = None
         if self.split_pane is not None and Path(self.split_pane.path).resolve() == source:
             split_snapshot = (self.split_pane.index, self.split_pane.zoom, self.split_pane.password)
@@ -4602,10 +4767,61 @@ class MainWindow(QMainWindow):
     def extract_selected(self):
         self.export_selected_pages()
 
+    @staticmethod
+    def _format_page_list(indices: list[int]) -> str:
+        nums = sorted({int(i) + 1 for i in indices})
+        if not nums:
+            return ''
+        ranges = []
+        start = prev = nums[0]
+        for n in nums[1:]:
+            if n == prev + 1:
+                prev = n
+            else:
+                ranges.append(f'{start}–{prev}' if start != prev else f'{start}')
+                start = prev = n
+        ranges.append(f'{start}–{prev}' if start != prev else f'{start}')
+        return ', '.join(ranges)
+
+    def _confirm_delete_pages(self, tab, pages: list[int]) -> bool:
+        total = len(tab.pdf)
+        remaining = max(0, total - len(pages))
+        page_label = self._format_page_list(pages)
+        body = (
+            f"{tr('Kaynak dosya')}: {Path(tab.path).name}\n"
+            f"({Path(tab.path).resolve()})\n\n"
+            f"{tr('Silinecek sayfalar')}: {page_label} ({len(pages)})\n"
+            f"{tr('Etki')}: {total} → {remaining} {tr('sayfa')}\n\n"
+            f"{tr('Güvenli yeni kopya oluştur (kaynak dosya korunur)')} — "
+            f"{tr('Aynı dosyaya yazmak için bir sonraki pencerede açık seçim yapmanız gerekir.')}"
+        )
+        return (
+            QMessageBox.question(
+                self,
+                tr('Sayfa silme onayı'),
+                body,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            == QMessageBox.StandardButton.Yes
+        )
+
+    @requires_pro
     def delete_selected(self):
-        if QMessageBox.question(self, 'Sayfa silme', 'Seçilen sayfalar aynı PDF dosyasından kalıcı olarak silinecek. Devam edilsin mi?', QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+        tab = self.require()
+        if not tab:
             return
-        self._edit('Sayfa silme', delete_pages, '_silinmis')
+        pages = self._page_selection(tab)
+        if pages is None:
+            return
+        if len(pages) >= len(tab.pdf):
+            QMessageBox.warning(self, tr('Sayfa silme'), tr('Belgedeki tüm sayfalar silinemez.'))
+            return
+        if not self._confirm_delete_pages(tab, pages):
+            return
+        output = self._prepare_safe_save('Sayfa silme', '_silinmis')
+        if output:
+            self._run_op('Sayfa silme', delete_pages, tab.path, pages, output, password=tab.password)
 
     def rotate_pages(self, degrees):
         self._edit('Döndürme', rotate, '_donmus', degrees)
@@ -4757,16 +4973,11 @@ class MainWindow(QMainWindow):
             if not valid_pages:
                 return
             if len(valid_pages) >= total:
-                QMessageBox.warning(self, 'Sayfa silme', 'Belgedeki tüm sayfalar silinemez.')
+                QMessageBox.warning(self, tr('Sayfa silme'), tr('Belgedeki tüm sayfalar silinemez.'))
                 return
-            if QMessageBox.question(
-                self, 'Sayfa silme',
-                'Seçilen sayfalar aynı PDF dosyasından kalıcı olarak silinecek. Devam edilsin mi?',
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No
-            ) != QMessageBox.StandardButton.Yes:
+            if not self._confirm_delete_pages(tab, valid_pages):
                 return
-            output = self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem + '_silinmis.pdf')))
+            output = self._prepare_safe_save('Sayfa silme', '_silinmis')
             if output:
                 self._run_op('Sayfa silme', delete_pages, tab.path, valid_pages, output, password=tab.password)
             return
@@ -4965,6 +5176,21 @@ class MainWindow(QMainWindow):
             self.refresh()
 
     def closeEvent(self, event):
+        if getattr(self, '_closing_done', False):
+            event.accept()
+            return
+        dirty_tabs = [
+            self.tabs.widget(i)
+            for i in range(1, self.tabs.count())
+            if isinstance(self.tabs.widget(i), DocumentTab)
+            and getattr(self.tabs.widget(i).pdf, 'raw', None)
+            and hasattr(self.tabs.widget(i), 'is_dirty')
+            and self.tabs.widget(i).is_dirty()
+        ]
+        for dtab in dirty_tabs:
+            if self._confirm_close_dirty_tab(dtab) == 'cancel':
+                event.ignore()
+                return
         count = sum(isinstance(self.tabs.widget(i), DocumentTab) for i in range(self.tabs.count()))
         if self.preferences.confirm_close and count > 1:
             answer = QMessageBox.question(self, tr('Belgeleri kapat'), tr('Birden çok PDF kapatılacak. Devam edilsin mi?'),
@@ -4999,6 +5225,7 @@ class MainWindow(QMainWindow):
             if isinstance(tab, DocumentTab) and getattr(tab.pdf, 'raw', None):
                 tab.close()
         self.undo_history.close()
+        self._closing_done = True
         event.accept()
 
 

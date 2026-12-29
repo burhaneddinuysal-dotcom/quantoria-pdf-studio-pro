@@ -28,7 +28,7 @@ QToolButton { background: transparent; color: #2f3e57; padding: 5px 8px; border:
 QToolButton:hover { background: #ebf1fd; color: #1d4ed8; }
 QToolButton:pressed, QToolButton:checked { background: #dde8fc; color: #1a45a8; }
 QToolButton:disabled { color: #a2adbd; }
-QToolButton:focus { border-color: #779beb; }
+QToolButton:focus { border: 2px solid #2563eb; }
 QToolButton#quickPrimaryBtn { background: #eef1ff; color: #3642b8; border: 1px solid #dce1fc; border-radius: 8px; padding: 5px 10px 5px 8px; font-weight: 600; }
 QToolButton#quickPrimaryBtn:hover { background: #e2e7ff; border-color: #c7d0fa; color: #2b36a3; }
 QToolButton#capsuleBtn { background: transparent; color: #33435d; padding: 3px 7px; border: 1px solid transparent; border-radius: 6px; font-size: 12px; font-weight: 500; }
@@ -55,7 +55,7 @@ QLineEdit#pageNumberEdit, QFrame#zoomControl { background: #ffffff; border: 1px 
 QLineEdit#pageNumberEdit:focus { border: 1px solid #7299ec; }
 QLineEdit#zoomValue { color: #23324b; background: transparent; border: 0; border-radius: 0; padding: 0; margin: 0; font-size: 12px; font-weight: 600; }
 QLineEdit#zoomValue:disabled { color: #6e7c92; }
-QLabel#zoomSuffix, QLabel#navMuted { color: #5b6b84; background: transparent; border: 0; padding: 0 2px; margin: 0; font-size: 11px; font-weight: 600; }
+QLabel#zoomSuffix, QLabel#navMuted { color: #3f4f68; background: transparent; border: 0; padding: 0 2px; margin: 0; font-size: 12px; font-weight: 600; }
 QLabel#zoomSuffix:disabled { color: #6e7c92; }
 QLineEdit#navSearchBox { color: #23324b; background: transparent; border: 0; padding: 3px 4px; font-size: 12px; }
 QLineEdit#navSearchBox:focus { border: 0; background: transparent; }
@@ -75,10 +75,10 @@ QPushButton { background: #245ac7; color: white; padding: 10px 15px; border: 1px
 QPushButton:hover { background: #194bb4; border-color: #194bb4; }
 QPushButton:pressed { background: #143d94; }
 QPushButton:disabled { background: #e6ebf3; border-color: #e6ebf3; color: #8d9aaf; }
-QPushButton:focus { border: 1px solid #7da6ff; }
+QPushButton:focus { border: 2px solid #2563eb; }
 QPushButton#secondary { background: #f1f5fd; border-color: #e4ebf7; color: #2455a6; }
 QPushButton#secondary:hover { background: #e5edfc; border-color: #d1dff8; }
-QStatusBar { background: #ffffff; color: #586780; border-top: 1px solid #e2e7f0; padding: 3px 12px; font-size: 11px; }
+QStatusBar { background: #ffffff; color: #3f4f68; border-top: 1px solid #e2e7f0; padding: 4px 12px; font-size: 12px; }
 QStatusBar::item { border: 0; }
 QLabel#brand { color: #152f56; font-size: 26px; font-weight: 800; }
 QLabel#section { color: #273d5c; font-size: 15px; font-weight: 700; }
@@ -112,7 +112,7 @@ QFrame#tile { background: #ffffff; border: 1px solid #e1e5f0; border-radius: 13p
 QFrame#tile:hover { border: 1px solid #9fa9e6; background: #fdfdff; }
 QLabel#tileIcon { background: transparent; border: 0; }
 QLabel#section { color: #283650; font-size: 14px; font-weight: 700; background: transparent; }
-QLabel#muted { color: #586780; font-size: 12px; background: transparent; }
+QLabel#muted { color: #3f4f68; font-size: 12px; background: transparent; }
 QPushButton#tileAction { background: #f4f4fc; color: #5145bc; border: 1px solid #eeedf8; border-radius: 8px; padding: 7px 12px; }
 QPushButton#tileAction:hover { background: #eae8fc; border-color: #d6d1f7; }
 QLabel#homeHint { color: #586780; background: #eceff7; border: 1px solid #e2e6f1; border-radius: 10px; padding: 12px; font-size: 11px; }
@@ -235,7 +235,7 @@ QListWidget::item:selected, QTreeWidget::item:selected, QTableWidget::item:selec
 QListWidget::item:hover, QTreeWidget::item:hover, QTableWidget::item:hover { background: #22304a; }
 QHeaderView::section { background: #1e293b; color: #cbd5e1; border: 0; border-bottom: 1px solid #334155; padding: 7px; font-weight: 600; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit { color: #f1f5f9; border: 1px solid #334155; background: #1e293b; border-radius: 6px; padding: 6px 8px; selection-background-color: #2563eb; selection-color: #ffffff; placeholder-text-color: #94a3b8; }
-QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border: 1px solid #3b82f6; background: #1e293b; }
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border: 2px solid #60a5fa; background: #1e293b; }
 QPushButton { background: #2563eb; color: #ffffff; padding: 9px 14px; border: 1px solid #2563eb; border-radius: 7px; font-weight: 600; }
 QPushButton:hover { background: #1d4ed8; border-color: #1d4ed8; }
 QPushButton:pressed { background: #1e40af; }
@@ -254,7 +254,7 @@ QFrame#tile:hover { border: 1px solid #3b82f6; background: #1b273d; }
 QLabel#tileIcon { background: transparent; border: 0; }
 QLabel#brand { color: #f8fafc; font-size: 26px; font-weight: 800; }
 QLabel#section { color: #f1f5f9; font-size: 14px; font-weight: 700; background: transparent; }
-QLabel#muted { color: #94a3b8; font-size: 12px; background: transparent; }
+QLabel#muted { color: #cbd5e1; font-size: 12px; background: transparent; }
 QLabel#homeHint { color: #cbd5e1; background: #162033; border: 1px solid #293548; border-radius: 10px; padding: 12px; font-size: 11px; }
 QGroupBox { border: 1px solid #334155; border-radius: 10px; margin-top: 13px; padding: 14px 10px 10px; font-weight: 600; }
 QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 12px; padding: 0 5px; color: #93c5fd; }
@@ -638,6 +638,19 @@ def command_icon(command, *, color=None):
                 icon.addPixmap(pixmap, mode)
         _CACHE[cache_key] = icon
     return _CACHE[cache_key]
+
+
+def contrast_ratio(fg_hex: str, bg_hex: str) -> float:
+    """Return WCAG 2.1 contrast ratio between two #RRGGBB hex colors (1.0–21.0)."""
+    def _lum(hx: str) -> float:
+        s = hx.lstrip('#')
+        r, g, b = (int(s[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+        vals = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b)]
+        return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2]
+
+    l1, l2 = _lum(fg_hex), _lum(bg_hex)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return round((hi + 0.05) / (lo + 0.05), 2)
 
 
 def language_badge_icon(code: str) -> QIcon:

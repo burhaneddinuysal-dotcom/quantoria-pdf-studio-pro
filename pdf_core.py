@@ -416,25 +416,503 @@ def pdf_to_images(path: str, folder: str, scale: float = 1.5, password: str | No
     return outputs
 
 
-def add_text_box(path: str, page_index: int, text: str, output: str,
-                 password: str | None = None) -> Path:
-    from pypdf.annotations import FreeText
-    if not text.strip(): raise ValueError('Metin boş olamaz.')
-    reader=_read(path,password)
-    if not 0<=page_index<len(reader.pages): raise ValueError('Geçersiz sayfa.')
-    target=_check_output(output,[path])
-    writer=PdfWriter()
+def _resolve_unicode_font_path() -> Path | None:
+    import sys
+    base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+    for cand in (base / 'assets' / 'DejaVuSans.ttf', Path(__file__).resolve().parent / 'assets' / 'DejaVuSans.ttf'):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _norm_ws(text: str) -> str:
+    return ' '.join(str(text or '').split())
+
+
+def verify_text_box_output(
+    pdf_path: str | Path,
+    page_index: int,
+    text: str,
+    rect: tuple[float, float, float, float],
+    *,
+    expect_transparent: bool = True,
+) -> dict:
+    """Independently verify inserted text box visibility & selectability in PyMuPDF + PDFium."""
+    import fitz
+    import pypdfium2 as pdfium
+
+    clean = _norm_ws(text)
+    if not clean:
+        raise ValueError('Doğrulanacak metin boş.')
+    tokens = [tok for tok in clean.split() if len(tok) >= 2] or [clean[:1]]
+    probe_tok = tokens[0]
+
+    with fitz.open(str(pdf_path)) as doc:
+        if not 0 <= page_index < len(doc):
+            raise ValueError('Doğrulama: geçersiz sayfa indeksi.')
+        fitz_text = _norm_ws(doc[page_index].get_text('text'))
+        fitz_ok = probe_tok in fitz_text
+
+    pdfium_doc = pdfium.PdfDocument(str(pdf_path))
     try:
-        writer.append(reader)
-        box=writer.pages[page_index].mediabox
-        x=float(box.left)+float(box.width)*.12
-        y=float(box.bottom)+float(box.height)*.55
-        writer.add_annotation(page_number=page_index, annotation=FreeText(
-            text=text.strip(), rect=(x,y,x+min(340,float(box.width)*.75),y+90),
-            font_size='14pt', font_color='17315f', background_color='fff6d7'))
-        return _save(writer,target)
-    except Exception:
-        writer.close(); raise
+        if not 0 <= page_index < len(pdfium_doc):
+            raise ValueError('Doğrulama: geçersiz PDFium sayfası.')
+        page = pdfium_doc[page_index]
+        tp = page.get_textpage()
+        try:
+            pdfium_text = _norm_ws(tp.get_text_range())
+        finally:
+            tp.close()
+        pdfium_ok = probe_tok in pdfium_text
+
+        scale = 1.5
+        bm = page.render(scale=scale)
+        try:
+            img = bm.to_pil().convert('RGB')
+        finally:
+            bm.close()
+        x0, y0, x1, y1 = rect
+        px0 = max(0, int(x0 * scale))
+        py0 = max(0, int(y0 * scale))
+        px1 = min(img.width, max(px0 + 4, int(x1 * scale)))
+        py1 = min(img.height, max(py0 + 4, int(y1 * scale)))
+        crop = img.crop((px0, py0, px1, py1))
+        pixels = list(crop.get_flattened_data() if hasattr(crop, 'get_flattened_data') else crop.getdata())
+        total_px = max(1, len(pixels))
+        ink_px = 0
+        yellow_cover_px = 0
+        for r, g, b in pixels:
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            if lum < 190:
+                ink_px += 1
+            if r > 245 and g > 235 and 195 <= b <= 230:
+                yellow_cover_px += 1
+        yellow_ratio = yellow_cover_px / total_px
+        has_yellow_box = bool(expect_transparent and yellow_ratio > 0.35)
+    finally:
+        pdfium_doc.close()
+
+    ok = bool(fitz_ok and pdfium_ok and ink_px > 0 and not has_yellow_box)
+    return {
+        'ok': ok,
+        'probe_token': probe_tok,
+        'fitz_text_ok': fitz_ok,
+        'pdfium_text_ok': pdfium_ok,
+        'ink_pixels': ink_px,
+        'yellow_cover_ratio': round(yellow_ratio, 4),
+        'has_yellow_box': has_yellow_box,
+    }
+
+
+def _strip_marked_text_box(doc, page, box_id: str) -> int:
+    """Remove `/QuantoriaTextBox <</ID (box_id)>> BDC ... EMC` segments from page streams."""
+    import re
+    pat = re.compile(
+        rb'/QuantoriaTextBox\s*<<\s*/ID\s*\(' + re.escape(box_id.encode('ascii', 'ignore')) + rb'\)\s*>>\s*BDC\b.*?\bEMC\s*',
+        re.DOTALL,
+    )
+    removed = 0
+    for xref in list(page.get_contents() or []):
+        try:
+            raw = doc.xref_stream(xref)
+        except Exception:
+            continue
+        if not raw:
+            continue
+        updated, count = pat.subn(b'', raw)
+        if count:
+            removed += count
+            doc.update_stream(xref, updated)
+    return removed
+
+
+def list_text_boxes(path: str, page_index: int, password: str | None = None) -> list[dict]:
+    """List Quantoria-managed text boxes on a page (with rect in visual page coords)."""
+    import json
+    doc = _open_fitz(path, password)
+    try:
+        if not 0 <= page_index < len(doc):
+            raise ValueError('Geçersiz sayfa.')
+        page = doc[page_index]
+        results: list[dict] = []
+        for annot in (page.annots() or []):
+            try:
+                info = annot.info or {}
+                subj = str(info.get('subject') or '')
+                if not subj.startswith('{'):
+                    continue
+                meta = json.loads(subj)
+                if not isinstance(meta, dict) or not meta.get('quantoria_text_box'):
+                    continue
+                bid = str(meta.get('id') or info.get('id') or '')
+                if not bid:
+                    continue
+                rect_vals = meta.get('rect') or [annot.rect.x0, annot.rect.y0, annot.rect.x1, annot.rect.y1]
+                results.append({
+                    'id': bid,
+                    'xref': int(annot.xref),
+                    'text': str(info.get('content') or ''),
+                    'rect': tuple(float(v) for v in rect_vals[:4]),
+                    'fontsize': float(meta.get('fontsize', 13.0)),
+                    'color': tuple(float(c) for c in (meta.get('color') or (0.09, 0.19, 0.37))[:3]),
+                    'bg_color': tuple(float(c) for c in meta['bg_color'][:3]) if meta.get('bg_color') else None,
+                    'bg_opacity': float(meta.get('bg_opacity', 0.0)),
+                    'rotation': int(meta.get('rotation', page.rotation)),
+                })
+            except Exception:
+                continue
+        return results
+    finally:
+        doc.close()
+
+
+def _insert_text_box_on_page(
+    doc,
+    page,
+    text: str,
+    *,
+    rect: tuple[float, float, float, float] | None,
+    fontsize: float,
+    color: tuple[float, float, float],
+    bg_color: tuple[float, float, float] | None,
+    bg_opacity: float,
+    bid: str,
+) -> tuple[tuple[float, float, float, float], float]:
+    """Insert transparent, font-embedded real PDF text + invisible metadata FreeText marker."""
+    import json
+    import fitz
+
+    clean_text = text.strip()
+    if not clean_text:
+        raise ValueError('Metin boş olamaz.')
+    pr = page.rect
+    w, h = float(pr.width), float(pr.height)
+    fs = max(6.0, min(72.0, float(fontsize)))
+    if rect is None:
+        x0 = min(72.0, max(12.0, w * 0.10))
+        y0 = min(72.0, max(12.0, h * 0.12))
+        x1 = min(w - 24.0, x0 + min(340.0, max(120.0, w * 0.72)))
+        y1 = min(h - 24.0, y0 + 110.0)
+    else:
+        x0, y0, x1, y1 = (float(v) for v in rect)
+        if x1 < x0:
+            x0, x1 = x1, x0
+        if y1 < y0:
+            y0, y1 = y1, y0
+    min_w = min(48.0, max(20.0, w - 24.0))
+    min_h = min(max(24.0, fs * 1.6), max(20.0, h - 24.0))
+    x0 = max(pr.x0 + 4.0, min(x0, pr.x1 - min_w - 4.0))
+    y0 = max(pr.y0 + 4.0, min(y0, pr.y1 - min_h - 4.0))
+    x1 = max(x0 + min_w, min(x1, pr.x1 - 4.0))
+    y1 = max(y0 + min_h, min(y1, pr.y1 - 4.0))
+
+    font_path = _resolve_unicode_font_path()
+    fontname = 'QuantoriaSans'
+    fontfile = str(font_path) if font_path else None
+    if fontfile is not None:
+        page.insert_font(fontname=fontname, fontfile=fontfile)
+    else:
+        try:
+            clean_text.encode('latin-1')
+        except UnicodeEncodeError as exc:
+            raise ValueError('Türkçe karakterler için Unicode yazı tipi (DejaVuSans.ttf) bulunamadı.') from exc
+        fontname = 'helv'
+
+    # Measure fit without modifying page content first (expand downward if needed).
+    probe_doc = fitz.open()
+    used_size = fs
+    final_rect = fitz.Rect(x0, y0, x1, y1)
+    try:
+        probe_page = probe_doc.new_page(width=max(w, 60.0), height=max(h, 60.0))
+        if fontfile is not None:
+            probe_page.insert_font(fontname=fontname, fontfile=fontfile)
+        rc = probe_page.insert_textbox(
+            final_rect, clean_text, fontsize=used_size, fontname=fontname, fontfile=fontfile, color=color
+        )
+        if rc < 0 and final_rect.y1 < pr.y1 - 8.0:
+            expanded = fitz.Rect(final_rect.x0, final_rect.y0, final_rect.x1, pr.y1 - 8.0)
+            rc2 = probe_page.insert_textbox(
+                expanded, clean_text, fontsize=used_size, fontname=fontname, fontfile=fontfile, color=color
+            )
+            if rc2 >= 0:
+                final_rect = fitz.Rect(
+                    expanded.x0,
+                    expanded.y0,
+                    expanded.x1,
+                    min(pr.y1 - 8.0, max(y1, expanded.y1 - rc2 + 6.0)),
+                )
+                rc = rc2
+        while rc < 0 and used_size > 7.5:
+            used_size = round(used_size - 1.0, 1)
+            rc = probe_page.insert_textbox(
+                final_rect, clean_text, fontsize=used_size, fontname=fontname, fontfile=fontfile, color=color
+            )
+        if rc < 0:
+            raise ValueError('Metin seçilen kutuya sığmadı; kutuyu büyütün veya metni kısaltın.')
+    finally:
+        probe_doc.close()
+
+    # Keep the original page content isolated from our appended marked-content stream.
+    page.wrap_contents()
+    before_xrefs = set(page.get_contents() or [])
+    rot = int(page.rotation) % 360
+    # Map visual page coordinates to unrotated MediaBox coordinates so 0/90/180/270
+    # all place upright text at the exact same visual position in PyMuPDF, PDFium & Chrome.
+    insert_rect = (final_rect * page.derotation_matrix).normalize() if rot else final_rect
+    if bg_color is not None and float(bg_opacity) > 0.0:
+        page.draw_rect(
+            insert_rect,
+            fill=tuple(float(c) for c in bg_color[:3]),
+            fill_opacity=max(0.0, min(1.0, float(bg_opacity))),
+            color=None,
+            overlay=True,
+        )
+    rc_real = page.insert_textbox(
+        insert_rect,
+        clean_text,
+        fontsize=used_size,
+        fontname=fontname,
+        fontfile=fontfile,
+        color=color,
+        rotate=rot,
+        overlay=True,
+    )
+    if rc_real < 0:
+        raise ValueError('Metin sayfaya yerleştirilemedi; kutuyu büyütün veya metni kısaltın.')
+
+    new_xrefs = [x for x in (page.get_contents() or []) if x not in before_xrefs]
+    header = f'/QuantoriaTextBox <</ID ({bid})>> BDC\n'.encode('ascii')
+    for xref in new_xrefs:
+        raw = doc.xref_stream(xref) or b''
+        doc.update_stream(xref, header + raw + b'\nEMC\n')
+
+    # Add invisible metadata FreeText annotation for CRUD discovery + ISO/test compatibility.
+    # Replace /AP /N with empty `q Q` and set Hidden|NoView flags so no reader paints a yellow box.
+    meta = {
+        'quantoria_text_box': True,
+        'id': bid,
+        'rect': [round(final_rect.x0, 2), round(final_rect.y0, 2), round(final_rect.x1, 2), round(final_rect.y1, 2)],
+        'fontsize': used_size,
+        'color': [round(float(c), 4) for c in color[:3]],
+        'bg_color': [round(float(c), 4) for c in bg_color[:3]] if (bg_color and float(bg_opacity) > 0.0) else None,
+        'bg_opacity': round(max(0.0, min(1.0, float(bg_opacity))), 3) if bg_color else 0.0,
+        'rotation': int(page.rotation),
+    }
+    annot = page.add_freetext_annot(
+        insert_rect,
+        clean_text,
+        fontsize=used_size,
+        text_color=tuple(float(c) for c in color[:3]),
+        fill_color=None,
+        border_color=None,
+    )
+    annot.set_info(subject=json.dumps(meta, ensure_ascii=True), content=clean_text, title='QuantoriaTextBox')
+    annot.set_flags(fitz.PDF_ANNOT_IS_HIDDEN | fitz.PDF_ANNOT_IS_NO_VIEW)
+    annot.update(opacity=0.0)
+    # Write stable /NM identifier and ensure /AP /N is an empty stream (never opaque yellow or double-drawn).
+    axref = annot.xref
+    doc.xref_set_key(axref, 'NM', f'({bid})')
+    doc.xref_set_key(axref, 'Contents', fitz.get_pdf_str(clean_text))
+    doc.xref_set_key(axref, 'F', str(int(fitz.PDF_ANNOT_IS_HIDDEN | fitz.PDF_ANNOT_IS_NO_VIEW)))
+    # Build empty XObject appearance stream
+    empty_xref = doc.get_new_xref()
+    w_box = max(1.0, float(final_rect.width))
+    h_box = max(1.0, float(final_rect.height))
+    doc.update_object(
+        empty_xref,
+        f'<</Type /XObject /Subtype /Form /BBox [0 0 {w_box:.2f} {h_box:.2f}] /Resources <<>> >>',
+    )
+    doc.update_stream(empty_xref, b'q Q\n')
+    doc.xref_set_key(axref, 'AP', f'<</N {empty_xref} 0 R>>')
+    return (float(final_rect.x0), float(final_rect.y0), float(final_rect.x1), float(final_rect.y1)), used_size
+
+
+def add_text_box(
+    path: str,
+    page_index: int,
+    text: str,
+    output: str,
+    password: str | None = None,
+    *,
+    rect: tuple[float, float, float, float] | None = None,
+    fontsize: float = 13.0,
+    color: tuple[float, float, float] = (0.09, 0.19, 0.37),
+    bg_color: tuple[float, float, float] | None = None,
+    bg_opacity: float = 0.0,
+    box_id: str | None = None,
+    verify: bool = True,
+) -> Path:
+    """Insert a transparent, Unicode-font-embedded, independently verified text box on a PDF page."""
+    import uuid
+
+    if not (text or '').strip():
+        raise ValueError('Metin boş olamaz.')
+    target = _check_output(output, [path])
+    bid = box_id or f'qtb_{uuid.uuid4().hex[:10]}'
+    doc = _open_fitz(path, password)
+    created_target = False
+    try:
+        if not 0 <= page_index < len(doc):
+            raise ValueError('Geçersiz sayfa.')
+        page = doc[page_index]
+        final_rect, _used_size = _insert_text_box_on_page(
+            doc,
+            page,
+            text,
+            rect=rect,
+            fontsize=fontsize,
+            color=color,
+            bg_color=bg_color,
+            bg_opacity=bg_opacity,
+            bid=bid,
+        )
+        saved = _save_fitz(doc, target)
+        created_target = True
+    finally:
+        doc.close()
+
+    if verify:
+        check = verify_text_box_output(
+            saved,
+            page_index,
+            text,
+            final_rect,
+            expect_transparent=(bg_color is None or float(bg_opacity) <= 0.0),
+        )
+        if not check['ok']:
+            if created_target:
+                try:
+                    saved.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise RuntimeError(
+                'Metin çıktısı doğrulanamadı; kaynak dosya korundu. '
+                f"(PyMuPDF={check['fitz_text_ok']}, PDFium={check['pdfium_text_ok']}, "
+                f"ink={check['ink_pixels']}, yellow={check['yellow_cover_ratio']})"
+            )
+    return saved
+
+
+def delete_text_box(path: str, page_index: int, box_id: str, output: str, password: str | None = None) -> Path:
+    """Delete a Quantoria-managed text box without altering underlying page content."""
+    import json
+    target = _check_output(output, [path])
+    if not box_id:
+        raise ValueError('Silinecek metin kutusu kimliği eksik.')
+    doc = _open_fitz(path, password)
+    try:
+        if not 0 <= page_index < len(doc):
+            raise ValueError('Geçersiz sayfa.')
+        page = doc[page_index]
+        removed_stream = _strip_marked_text_box(doc, page, box_id)
+        removed_annot = 0
+        for annot in list(page.annots() or []):
+            try:
+                nm = doc.xref_get_key(annot.xref, 'NM')
+                nm_val = nm[1].strip('()') if nm and nm[0] == 'string' else ''
+                subj = str((annot.info or {}).get('subject') or '')
+                match_subj = False
+                if subj.startswith('{'):
+                    meta = json.loads(subj)
+                    match_subj = isinstance(meta, dict) and meta.get('id') == box_id
+                if nm_val == box_id or match_subj:
+                    page.delete_annot(annot)
+                    removed_annot += 1
+            except Exception:
+                continue
+        if removed_stream == 0 and removed_annot == 0:
+            raise ValueError('Belirtilen metin kutusu bu sayfada bulunamadı.')
+        return _save_fitz(doc, target)
+    finally:
+        doc.close()
+
+
+def update_text_box(
+    path: str,
+    page_index: int,
+    box_id: str,
+    output: str,
+    *,
+    text: str | None = None,
+    rect: tuple[float, float, float, float] | None = None,
+    fontsize: float | None = None,
+    color: tuple[float, float, float] | None = None,
+    bg_color: tuple[float, float, float] | None = None,
+    bg_opacity: float | None = None,
+    password: str | None = None,
+    verify: bool = True,
+) -> Path:
+    """Update text, position, size, or style of an existing Quantoria text box atomically."""
+    import json
+    target = _check_output(output, [path])
+    existing = next((b for b in list_text_boxes(path, page_index, password=password) if b['id'] == box_id), None)
+    if existing is None:
+        raise ValueError('Düzenlenecek metin kutusu bulunamadı.')
+    new_text = existing['text'] if text is None else str(text)
+    if not new_text.strip():
+        raise ValueError('Metin boş olamaz.')
+    new_rect = existing['rect'] if rect is None else rect
+    new_fs = existing['fontsize'] if fontsize is None else float(fontsize)
+    new_color = existing['color'] if color is None else color
+    new_bg = existing['bg_color'] if bg_color is None else bg_color
+    new_op = existing['bg_opacity'] if bg_opacity is None else float(bg_opacity)
+
+    doc = _open_fitz(path, password)
+    created_target = False
+    try:
+        if not 0 <= page_index < len(doc):
+            raise ValueError('Geçersiz sayfa.')
+        page = doc[page_index]
+        _strip_marked_text_box(doc, page, box_id)
+        for annot in list(page.annots() or []):
+            try:
+                nm = doc.xref_get_key(annot.xref, 'NM')
+                nm_val = nm[1].strip('()') if nm and nm[0] == 'string' else ''
+                subj = str((annot.info or {}).get('subject') or '')
+                match_subj = False
+                if subj.startswith('{'):
+                    meta = json.loads(subj)
+                    match_subj = isinstance(meta, dict) and meta.get('id') == box_id
+                if nm_val == box_id or match_subj:
+                    page.delete_annot(annot)
+            except Exception:
+                continue
+        final_rect, _used_size = _insert_text_box_on_page(
+            doc,
+            page,
+            new_text,
+            rect=new_rect,
+            fontsize=new_fs,
+            color=new_color,
+            bg_color=new_bg,
+            bg_opacity=new_op,
+            bid=box_id,
+        )
+        saved = _save_fitz(doc, target)
+        created_target = True
+    finally:
+        doc.close()
+
+    if verify:
+        check = verify_text_box_output(
+            saved,
+            page_index,
+            new_text,
+            final_rect,
+            expect_transparent=(new_bg is None or float(new_op) <= 0.0),
+        )
+        if not check['ok']:
+            if created_target:
+                try:
+                    saved.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise RuntimeError(
+                'Güncellenen metin çıktısı doğrulanamadı; kaynak dosya korundu. '
+                f"(PyMuPDF={check['fitz_text_ok']}, PDFium={check['pdfium_text_ok']}, "
+                f"ink={check['ink_pixels']}, yellow={check['yellow_cover_ratio']})"
+            )
+    return saved
 
 
 def add_watermark(path: str, text: str, output: str, password: str | None = None) -> Path:

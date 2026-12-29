@@ -90,6 +90,7 @@ hiddenimports = [
     'studio_pro_dialogs',
     'studio_shell_dialogs',
     'table_extractor',
+    'text_box_dialog',
     'toast_notifications',
     'tool_center',
     'translation_engine',

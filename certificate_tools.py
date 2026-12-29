@@ -395,3 +395,71 @@ def sign_certificate(source, output, pfx, passphrase="", reason=""):
     finally:
         if temporary:
             temporary.unlink(missing_ok=True)
+
+
+def inspect_signed_status(path: str | Path, password: str | None = None) -> dict:
+    """Fast signed-PDF detector and integrity summary (near-zero cost on unsigned PDFs)."""
+    p = Path(path)
+    if not p.is_file():
+        return {"is_signed": False, "count": 0, "all_intact": True, "any_modified": False, "all_trusted": False, "summary": "", "reports": []}
+    has_sig_field = False
+    try:
+        import fitz
+        with fitz.open(str(p)) as doc:
+            if doc.needs_pass and not doc.authenticate(password or ""):
+                return {"is_signed": False, "count": 0, "all_intact": True, "any_modified": False, "all_trusted": False, "summary": "", "reports": []}
+            for page in doc:
+                for w in (page.widgets() or []):
+                    if getattr(w, "field_type", None) == fitz.PDF_WIDGET_TYPE_SIGNATURE:
+                        vkey = doc.xref_get_key(w.xref, "V")
+                        if vkey and vkey[0] != "null":
+                            has_sig_field = True
+                            break
+                if has_sig_field:
+                    break
+            if not has_sig_field:
+                # Also check AcroForm /Fields in case signature widget is not bound to a page
+                cat = doc.pdf_catalog()
+                af = doc.xref_get_key(cat, "AcroForm")
+                if af and af[0] != "null":
+                    txt = doc.xref_object(cat, compressed=False)
+                    if "/SigFlags" in txt or "/ByteRange" in txt:
+                        has_sig_field = True
+    except Exception:
+        return {"is_signed": False, "count": 0, "all_intact": True, "any_modified": False, "all_trusted": False, "summary": "", "reports": []}
+    if not has_sig_field:
+        return {"is_signed": False, "count": 0, "all_intact": True, "any_modified": False, "all_trusted": False, "summary": "", "reports": []}
+    try:
+        reports = verify_signatures(str(p))
+    except Exception as exc:
+        return {
+            "is_signed": True,
+            "count": 0,
+            "all_intact": False,
+            "any_modified": True,
+            "all_trusted": False,
+            "summary": f"İmza doğrulaması tamamlanamadı: {exc}",
+            "reports": [],
+        }
+    if not reports:
+        return {"is_signed": False, "count": 0, "all_intact": True, "any_modified": False, "all_trusted": False, "summary": "", "reports": []}
+    all_intact = all(r.intact and r.valid for r in reports)
+    any_modified = any(
+        (not r.intact) or (not r.valid) or r.modification_status in {"disallowed", "modified", "unknown"}
+        for r in reports
+    )
+    all_trusted = all(r.trusted for r in reports)
+    if not all_intact or any_modified:
+        summary = "İmzalı belge sonradan değiştirilmiş — dijital imza geçersiz!"
+    else:
+        trust_note = "güvenilir kök" if all_trusted else "kök sertifika çevrimdışı doğrulanamadı"
+        summary = f"Dijital imza mevcut ({len(reports)} imza) — bütünlük sağlam ({trust_note}); belge değiştirilirse imza geçersiz olur."
+    return {
+        "is_signed": True,
+        "count": len(reports),
+        "all_intact": all_intact,
+        "any_modified": any_modified,
+        "all_trusted": all_trusted,
+        "summary": summary,
+        "reports": [r.to_dict() for r in reports],
+    }

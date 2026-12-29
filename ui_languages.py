@@ -808,6 +808,45 @@ EN.update({
     "Kopya:": "Copies:",
     "Harmanla": "Collate",
     "Yazdırılacak Sayfalar": "Pages to Print",
+    "Sayfa silme onayı": "Confirm page deletion",
+    "Silinecek sayfalar": "Pages to delete",
+    "Etki": "Impact",
+    "Kaydedilmemiş değişiklikler": "Unsaved changes",
+    "Metin Ekle Stüdyosu": "Add Text Studio",
+    "Şeffaf zemin (alttaki içeriği örtmez)": "Transparent background (does not cover content below)",
+    "Hafif vurgu zemini": "Light tint background",
+    "Mevcut metin kutuları": "Existing text boxes",
+    "Yeni Ekle": "Add New",
+    "Seçiliyi Güncelle": "Update Selected",
+    "Yazı boyutu": "Font size",
+    "Metin rengi": "Text color",
+    "Konum ve Boyut": "Position and Size",
+    "Dijital imza uyarısı": "Digital signature warning",
+    "Belge değiştirilirse mevcut dijital imza geçersiz olur": "Modifying this document will invalidate existing digital signatures",
+    "İmzalı belge sonradan değiştirilmiş — dijital imza geçersiz!": "Signed document was modified — digital signature is invalid!",
+    "Siyah": "Black",
+    "Eklenecek metni yazın (Türkçe ve çok satırlı destekli)…": "Enter text to add (supports Turkish and multi-line)…",
+    "Sayfaya tıklayarak konum seçin veya sürükleyerek kutu çizin / taşıyın.": "Click on the page to place or drag to draw / move the box.",
+    "Önce silinecek metin kutusunu seçin.": "Select a text box to delete first.",
+    "Metin boş olamaz.": "Text cannot be empty.",
+    "Metin ekleme": "Add text",
+    "Metin kutusu düzenleme": "Edit text box",
+    "Metin kutusu silme": "Delete text box",
+    "Metin kutusu güncellendi": "Text box updated",
+    "Kaydedilmemiş değişiklikleriniz var. Çıkmadan önce ne yapmak istersiniz?": "You have unsaved changes. What would you like to do before closing?",
+    "Kaynağın yedeğini al veya yeni kopya oluşturmanız önerilir.": "Creating a new copy or taking a backup of the source is recommended.",
+    "Sayfa sıralaması kaydedilmedi": "Page order not saved",
+    "Bekleyen redaksiyon işaretleri": "Pending redaction marks",
+    "Dijital imza mevcut": "Digital signature present",
+    "bütünlük sağlam": "integrity intact",
+    "imza geçersiz": "signature invalid",
+    "Diğer": "More",
+    "Diğer araçlar": "More tools",
+    "OCR Güven Skoru": "OCR Confidence Score",
+    "Elle Düzelt": "Manual Correction",
+    "Düzeltmeyi Kaydet…": "Save Correction…",
+    "Ortalama OCR güveni": "Average OCR confidence",
+    "Düşük güvenli sayfalar": "Low-confidence pages",
     "Özel aralık:": "Custom range:",
     "Örn: 1, 3-5": "e.g. 1, 3-5",
     "Alt küme:": "Subset:",
@@ -997,9 +1036,38 @@ def _reverse_template_patterns(lang: str) -> list[tuple[re.Pattern, str]]:
     return patterns
 
 
+_QT_STD_TR = {
+    "Yes": "Evet",
+    "No": "Hayır",
+    "OK": "Tamam",
+    "Cancel": "İptal",
+    "Save": "Kaydet",
+    "Discard": "Vazgeç",
+    "Close": "Kapat",
+    "Apply": "Uygula",
+    "Reset": "Sıfırla",
+    "Open": "Aç",
+    "Help": "Yardım",
+    "Retry": "Yeniden dene",
+    "Ignore": "Yoksay",
+    "Abort": "Durdur",
+    "No to All": "Tümüne Hayır",
+    "Yes to All": "Tümüne Evet",
+    "Save All": "Tümünü Kaydet",
+}
+
+
+def _qt_std_key(text: str) -> str | None:
+    stripped = text.replace("&", "").strip()
+    return _QT_STD_TR.get(stripped)
+
+
 @lru_cache(maxsize=4096)
 def _source_text_cached(text: str, lang: str) -> str:
     """Recover stable Turkish UI source strings with O(1) lookup and precompiled patterns."""
+    std = _qt_std_key(text)
+    if std is not None and text.replace("&", "").strip() != std:
+        return std
     if text in EN:
         return text
     if text in _LOCAL_REVERSE:
@@ -1076,7 +1144,8 @@ def tr(text):
         return text
     lang = language()
     if lang == "tr":
-        return text
+        std = _qt_std_key(text)
+        return std if std is not None else text
     return _tr_cached(text, lang)
 
 
@@ -1115,6 +1184,11 @@ class InterfaceLanguages(QObject):
         etype = event.type()
         if etype in (QEvent.Type.Show, QEvent.Type.ChildPolished, QEvent.Type.ActionAdded):
             if self.code != "tr" or self._last_applied_code != "tr":
+                self._dirty_widgets.add(obj)
+                self._schedule_dirty()
+            elif etype == QEvent.Type.Show and isinstance(obj, QWidget) and (
+                obj.inherits("QDialog") or obj.inherits("QMessageBox") or obj.inherits("QInputDialog")
+            ):
                 self._dirty_widgets.add(obj)
                 self._schedule_dirty()
         elif etype == QEvent.Type.LayoutRequest:

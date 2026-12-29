@@ -28,6 +28,88 @@ class OcrResult:
     output: Path
     recognized: int
     skipped: int
+    mean_confidence: float = 0.0
+    page_confidences: tuple[tuple[int, float], ...] = ()
+    low_confidence_pages: tuple[int, ...] = ()
+    page_texts: tuple[tuple[int, str], ...] = ()
+
+
+def estimate_ocr_page_confidence(text: str) -> float:
+    """Estimate OCR text quality (0–100%) from character/word cleanliness heuristics."""
+    raw = str(text or "").strip()
+    if not raw:
+        return 0.0
+    non_ws = [ch for ch in raw if not ch.isspace()]
+    if not non_ws:
+        return 0.0
+    valid_punct = set(".,;:!?-–—()\"'")
+    valid = sum(1 for ch in non_ws if ch.isalnum() or ch in valid_punct)
+    char_ratio = valid / len(non_ws)
+    words = raw.split()
+    clean_words = sum(
+        1 for w in words
+        if any(c.isalpha() for c in w) and sum(c.isalnum() for c in w) / max(1, len(w)) >= 0.65
+    )
+    word_ratio = clean_words / max(1, len(words))
+    score = (char_ratio * 0.55 + word_ratio * 0.45) * 100.0
+    if word_ratio < 0.25:
+        score *= 0.5
+    return round(max(0.0, min(100.0, score)), 1)
+
+
+def apply_manual_ocr_correction(
+    source: str | Path,
+    output: str | Path,
+    page_index: int,
+    corrected_text: str,
+    *,
+    password: str | None = None,
+    overwrite: bool = False,
+) -> Path:
+    """Write a searchable copy replacing/adding an invisible Unicode OCR text layer on `page_index`."""
+    src, dst = Path(source).resolve(), Path(output).resolve()
+    if src == dst or (dst.exists() and dst.samefile(src)):
+        raise ValueError("OCR düzeltmesi için farklı bir çıktı dosyası seçin.")
+    if dst.suffix.lower() != ".pdf":
+        raise ValueError("Çıktı dosyası PDF olmalıdır.")
+    if dst.exists() and not overwrite:
+        raise FileExistsError("Çıktı dosyası zaten var.")
+    clean_text = str(corrected_text or "").strip()
+    if not clean_text:
+        raise ValueError("Düzeltilmiş metin boş olamaz.")
+
+    base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    font_path = base_dir / "assets" / "DejaVuSans.ttf"
+    if not font_path.is_file():
+        font_path = Path(__file__).resolve().parent / "assets" / "DejaVuSans.ttf"
+
+    with _document(src, password) as doc:
+        if not 0 <= int(page_index) < len(doc):
+            raise ValueError("Geçersiz sayfa numarası.")
+        page = doc[int(page_index)]
+        # Keep the visual scanned image intact; append a clean invisible selectable text layer (render_mode=3).
+        rot = int(page.rotation) % 360
+        area = fitz.Rect(page.rect.x0 + 18, page.rect.y0 + 18, page.rect.x1 - 18, page.rect.y1 - 18)
+        insert_rect = (area * page.derotation_matrix).normalize() if rot else area
+        fontname = "QuantoriaOcrCorr"
+        fontfile = str(font_path) if font_path.is_file() else None
+        if fontfile is not None:
+            page.insert_font(fontname=fontname, fontfile=fontfile)
+        else:
+            fontname = "helv"
+        # First clear any previous invisible text ops if pure text overlay exists; otherwise place render_mode=3.
+        page.insert_textbox(
+            insert_rect,
+            clean_text,
+            fontsize=11.0,
+            fontname=fontname,
+            fontfile=fontfile,
+            render_mode=3,
+            rotate=rot,
+            overlay=True,
+        )
+        save_copy(doc, src, dst, overwrite=overwrite)
+    return dst
 
 
 def model_directory():
@@ -366,6 +448,8 @@ def ocr_steps(source, output, *, password=None, pages=None, language="tur+eng", 
         raise ValueError("Seçilen OCR dil modeli kurulu değil.")
     initial = source.stat()
     recognized = skipped = 0
+    page_confidences: list[tuple[int, float]] = []
+    page_texts: list[tuple[int, str]] = []
     with _document(source, password) as doc, ocr_model_path(languages) as tessdata:
         selected = list(range(len(doc))) if pages is None else list(dict.fromkeys(pages))
         if not selected or any(type(n) is not int or not 0 <= n < len(doc) for n in selected):
@@ -392,9 +476,13 @@ def ocr_steps(source, output, *, password=None, pages=None, language="tur+eng", 
                         del pixmap
                     if overlay_doc is not None:
                         try:
+                            extracted_text = overlay_doc[0].get_text("text").strip()
+                            conf = estimate_ocr_page_confidence(extracted_text)
+                            page_confidences.append((number, conf))
+                            page_texts.append((number, extracted_text))
                             page.show_pdf_page(area, overlay_doc, 0, overlay=False)
                             recognized += 1
-                            message = f"{number+1}. sayfaya aranabilir metin eklendi."
+                            message = f"{number+1}. sayfaya aranabilir metin eklendi (tahmini güven: %{conf:.0f})."
                         finally:
                             overlay_doc.close()
                     else:
@@ -408,4 +496,18 @@ def ocr_steps(source, output, *, password=None, pages=None, language="tur+eng", 
         if output.exists() and not overwrite:
             raise FileExistsError("Çıktı dosyası işlem sırasında oluşturuldu.")
         save_copy(doc, source, output, overwrite=overwrite)
-    yield OcrResult(output, recognized, skipped)
+    mean_conf = (
+        round(sum(c for _, c in page_confidences) / len(page_confidences), 1)
+        if page_confidences
+        else 0.0
+    )
+    low_pages = tuple(p for p, c in page_confidences if c < 70.0)
+    yield OcrResult(
+        output,
+        recognized,
+        skipped,
+        mean_confidence=mean_conf,
+        page_confidences=tuple(page_confidences),
+        low_confidence_pages=low_pages,
+        page_texts=tuple(page_texts),
+    )

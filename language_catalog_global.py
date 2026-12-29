@@ -840,6 +840,31 @@ Data Processing: Core PDF, OCR, table, citation, and AI summary tools run 100% l
 Full version active — no additional payment or subscription required.|Version complète active — aucun paiement supplémentaire ni abonnement requis.|Versión completa activa — no se requiere pago adicional ni suscripción.|完整版已激活 — 无需额外付款或订阅。|フルバージョンが有効です — 追加の支払いやサブスクリプションは不要です。|Versão completa ativa — nenhum pagamento adicional ou assinatura necessária.|النسخة الكاملة نشطة — لا يلزم دفع إضافي أو اشتراك.
 Crash recovery copy detected|Copie de récupération après plantage détectée|Copia de recuperación tras fallo detectada|检测到崩溃恢复副本|クラッシュ復旧用コピーを検出しました|Cópia de recuperação após falha detectada|تم اكتشاف نسخة استرداد بعد التعطل
 A verified recovery copy was found for this unreadable PDF. Open the recovery copy in a new tab? (Source file will not be modified)|Une copie de récupération vérifiée a été trouvée pour ce PDF illisible. Ouvrir la copie dans un nouvel onglet ? (Le fichier source ne sera pas modifié)|Se encontró una copia de recuperación verificada para este PDF ilegible. ¿Abrir la copia en una nueva pestaña? (El archivo original no se modificará)|发现此无法读取的 PDF 的已验证恢复副本。是否在新标签页中打开该副本？（源文件不会被修改）|この読み取れない PDF の検証済み復旧コピーが見つかりました。新しいタブで開きますか？（元のファイルは変更されません）|Foi encontrada uma cópia de recuperação verificada para este PDF ilegível. Abrir a cópia em uma nova aba? (O arquivo de origem não será modificado)|تم العثور على نسخة استرداد موثوقة لملف PDF غير القابل للقراءة هذا. هل تريد فتح نسخة الاسترداد في علامة تبويب جديدة؟ (لن يتم تعديل الملف الأصلي)
+Discard|Ignorer|Descartar|放弃|破棄|Descartar|تجاهل
+Confirm page deletion|Confirmer la suppression de pages|Confirmar eliminación de páginas|确认删除页面|ページ削除の確認|Confirmar exclusão de páginas|تأكيد حذف الصفحات
+Pages to delete|Pages à supprimer|Páginas para eliminar|要删除的页面|削除するページ|Páginas a excluir|الصفحات المراد حذفها
+Impact|Impact|Impacto|影响|影響|Impacto|التأثير
+Unsaved changes|Modifications non enregistrées|Cambios sin guardar|未保存的更改|未保存の変更|Alterações não salvas|تغييرات غير محفوظة
+Add Text Studio|Studio d’ajout de texte|Estudio de texto|添加文本工作室|テキスト追加スタジオ|Estúdio de Texto|استوديو إضافة النص
+Transparent background (does not cover content below)|Arrière-plan transparent (ne masque pas le contenu)|Fondo transparente (no oculta el contenido)|透明背景（不遮挡下方内容）|透明背景（下の内容を隠さない）|Fundo transparente (não cobre o conteúdo)|خلفية شفافة (لا تغطي المحتوى أسفلها)
+Light tint background|Arrière-plan légèrement teinté|Fondo ligeramente sombreado|浅色底纹背景|薄い色付き背景|Fundo levemente colorido|خلفية ملونة خفيفة
+Existing text boxes|Zones de texte existantes|Cuadros de texto existentes|现有文本框|既存のテキストボックス|Caixas de texto existentes|مربعات النص الموجودة
+Add New|Ajouter|Añadir nuevo|新增|新規追加|Adicionar novo|إضافة جديد
+Update Selected|Mettre à jour|Actualizar seleccionado|更新所选|選択項目を更新|Atualizar selecionado|تحديث المحدد
+Delete Selected|Supprimer la sélection|Eliminar seleccionado|删除所选|選択項目を削除|Excluir selecionado|حذف المحدد
+Font size|Taille de police|Tamaño de fuente|字号|フォントサイズ|Tamanho da fonte|حجم الخط
+Text color|Couleur du texte|Color del texto|文本颜色|文字色|Cor do texto|لون النص
+Position and Size|Position et taille|Posición y tamaño|位置和大小|位置とサイズ|Posição e tamanho|الموضع والحجم
+Digital signature warning|Avertissement de signature numérique|Advertencia de firma digital|数字签名警告|デジタル署名の警告|Aviso de assinatura digital|تحذير التوقيع الرقمي
+Modifying this document will invalidate existing digital signatures|Modifier ce document invalidera les signatures numériques existantes|Modificar este documento invalidará las firmas digitales existentes|修改此文档将使现有数字签名失效|この文書を変更すると既存のデジタル署名は無効になります|Modificar este documento invalidará as assinaturas digitais existentes|تعديل هذا المستند سيبطل التوقيعات الرقمية الموجودة
+Signed document was modified — digital signature is invalid!|Le document signé a été modifié — la signature numérique est invalide !|El documento firmado fue modificado — ¡la firma digital no es válida!|已签名文档被修改 — 数字签名无效！|署名済み文書が変更されました — デジタル署名は無効です！|O documento assinado foi modificado — a assinatura digital é inválida!|تم تعديل المستند الموقع — التوقيع الرقمي غير صالح!
+More|Plus|Más|更多|その他|Mais|المزيد
+More tools|Plus d’outils|Más herramientas|更多工具|その他のツール|Mais ferramentas|المزيد من الأدوات
+OCR Confidence Score|Score de confiance OCR|Puntuación de confianza OCR|OCR 置信度评分|OCR 信頼スコア|Pontuação de confiança OCR|درجة ثقة OCR
+Manual Correction|Correction manuelle|Corrección manual|手动修正|手動修正|Correção manual|تصحيح يدوي
+Save Correction…|Enregistrer la correction…|Guardar corrección…|保存修正…|修正を保存…|Salvar correção…|حفظ التصحيح…
+Average OCR confidence|Confiance OCR moyenne|Confianza media de OCR|平均 OCR 置信度|平均 OCR 信頼度|Confiança média de OCR|متوسط ثقة OCR
+Low-confidence pages|Pages à faible confiance|Páginas de baja confianza|低置信度页面|低信頼度ページ|Páginas de baixa confiança|الصفحات ذات الثقة المنخفضة
 """
 for row in ROWS.strip().splitlines():
     parts = row.split("|")

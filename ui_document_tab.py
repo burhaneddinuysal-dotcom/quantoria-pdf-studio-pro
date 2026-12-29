@@ -662,6 +662,7 @@ class DocumentTab(QWidget):
     link_hovered = Signal(str)
     redaction_apply_requested = Signal()
     redaction_marks_changed = Signal(int)
+    dirty_changed = Signal(bool)
 
     def __init__(self, path: str, password: str | None = None, parent=None, preferences=None):
         super().__init__(parent)
@@ -689,6 +690,9 @@ class DocumentTab(QWidget):
         self._selection_is_full_page = False
         self.pending_redactions = {}
         self.redaction_preview_mode = False
+        self._dirty_reasons: set[str] = set()
+        self._last_dirty_state = False
+        self.signed_status: dict = {"is_signed": False}
         self._selection_anchor = None
         self._selection_end_page = None
         self._drag_active = False
@@ -862,6 +866,16 @@ class DocumentTab(QWidget):
         self._drag_scroll_timer.timeout.connect(self._on_drag_auto_scroll)
 
         self.form_capabilities = None
+        self.signed_banner = QFrame()
+        self.signed_banner.setObjectName("signedStatusBanner")
+        sb_lay = QHBoxLayout(self.signed_banner)
+        sb_lay.setContentsMargins(12, 6, 12, 6)
+        sb_lay.setSpacing(8)
+        self.signed_banner_label = QLabel()
+        self.signed_banner_label.setWordWrap(True)
+        sb_lay.addWidget(self.signed_banner_label, 1)
+        self.signed_banner.hide()
+
         self.form_limit_bar = QFrame()
         self.form_limit_bar.setObjectName("formLimitBar")
         self.form_limit_bar.setStyleSheet(
@@ -912,6 +926,7 @@ class DocumentTab(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        lay.addWidget(self.signed_banner)
         lay.addWidget(self.form_limit_bar)
         lay.addWidget(self.redaction_bar)
         lay.addWidget(self.splitter, 1)
@@ -920,7 +935,64 @@ class DocumentTab(QWidget):
         self._create_pages()
         self.refresh_sidebar_panels()
         self._check_complex_form_limits()
+        self._check_signed_status()
         QTimer.singleShot(0, self._render_visible)
+
+    def _check_signed_status(self):
+        try:
+            from certificate_tools import inspect_signed_status
+            st = inspect_signed_status(self.path, self.password)
+            self.signed_status = st
+            if not st.get("is_signed"):
+                self.signed_banner.hide()
+                return
+            invalid = (not st.get("all_intact", True)) or bool(st.get("any_modified", False))
+            if invalid:
+                self.signed_banner.setStyleSheet(
+                    "QFrame#signedStatusBanner { background: #fef2f2; border-bottom: 1px solid #fecaca; }"
+                    "QFrame#signedStatusBanner QLabel { color: #991b1b; font-weight: 600; }"
+                )
+            else:
+                self.signed_banner.setStyleSheet(
+                    "QFrame#signedStatusBanner { background: #eff6ff; border-bottom: 1px solid #bfdbfe; }"
+                    "QFrame#signedStatusBanner QLabel { color: #1e3a8a; font-weight: 500; }"
+                )
+            self.signed_banner_label.setText(tr(st.get("summary") or "Dijital imza mevcut"))
+            self.signed_banner.show()
+        except Exception:
+            self.signed_banner.hide()
+
+    def mark_dirty(self, reason: str):
+        if reason:
+            self._dirty_reasons.add(str(reason))
+        self._emit_dirty_if_changed()
+
+    def clear_dirty(self, reason: str | None = None):
+        if reason is None:
+            self._dirty_reasons.clear()
+        else:
+            self._dirty_reasons.discard(str(reason))
+        self._emit_dirty_if_changed()
+
+    def dirty_reasons(self) -> list[str]:
+        reasons = list(self._dirty_reasons)
+        if self.has_unsaved_thumb_order():
+            reasons.append(tr("Sayfa sıralaması kaydedilmedi"))
+        cnt = self.pending_redaction_count()
+        if cnt > 0:
+            reasons.append(f"{tr('Bekleyen redaksiyon işaretleri')} ({cnt})")
+        return reasons
+
+    def is_dirty(self) -> bool:
+        if not getattr(self.pdf, "raw", None):
+            return False
+        return bool(self._dirty_reasons) or self.has_unsaved_thumb_order() or self.pending_redaction_count() > 0
+
+    def _emit_dirty_if_changed(self):
+        cur = self.is_dirty()
+        if cur != self._last_dirty_state:
+            self._last_dirty_state = cur
+            self.dirty_changed.emit(cur)
 
     def _check_complex_form_limits(self):
         try:
@@ -1119,6 +1191,8 @@ class DocumentTab(QWidget):
             self.thumbs_save_btn.setIcon(command_icon("save"))
 
     def has_unsaved_thumb_order(self) -> bool:
+        if not getattr(self.pdf, "raw", None):
+            return False
         if self.thumbs.count() != len(self.pdf):
             return False
         order = [int(self.thumbs.item(i).data(Qt.ItemDataRole.UserRole))
@@ -1155,6 +1229,7 @@ class DocumentTab(QWidget):
 
     def _on_thumbs_reordered(self, *_args):
         self._sync_thumb_save_button()
+        self._emit_dirty_if_changed()
 
     def _emit_thumb_save(self):
         self.thumb_action_requested.emit("save", int(self.index), self.selected_thumb_pages())
@@ -2159,6 +2234,7 @@ class DocumentTab(QWidget):
             self.redaction_preview_btn.blockSignals(False)
             self.redaction_bar.hide()
         self.redaction_marks_changed.emit(total)
+        self._emit_dirty_if_changed()
 
     def render(self):
         self._resize_pages()

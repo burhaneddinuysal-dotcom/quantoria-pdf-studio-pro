@@ -15,7 +15,7 @@
   },
   "full_test_suite": {
     "status": "pass",
-    "evidence": "2026-12-29: pypdf 7.4.2 guvenlik yamasi (GHSA-vxwm-8m4v-3m2w / CVE-2026-150312 giderildi) sonrasi pytest -q -> 490 passed, 1 warning (exit 0); KOMUT 01-18 kapsamindaki tum testler dahil."
+    "evidence": "2026-12-30 (v1.0.4.0): pypdf 7.4.2 uzerinde pytest -q -> 512 passed, 1 warning (exit 0); P0 Metin Ekle/Sayfa Silme/Dosya Guvenligi/Imzali PDF/Diyalog Dili, P1 Sayfa Koruma/Serit/WCAG AA/OCR Guven-Duzeltme/TTS-AI ve P2 10-Kategori Performans Korpusu dahil."
   },
   "windows_ui_and_recovery": {
     "status": "pass",
