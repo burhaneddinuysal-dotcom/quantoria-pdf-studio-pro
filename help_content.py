@@ -97,10 +97,14 @@ ARTICLES = (
         Argos için dil modeli ayrıca kurulmalıdır. Seçili metin çevirisi kaynak PDF’yi değiştirmez.</p>
         <p><a href="help:translation-error">Çeviri sorunlarını giderme</a></p>""", "Düzenle"),
     Article("privacy", "Hangi işlemler internet kullanır?", "Güvenlik",
-        """<p>PDF açma, düzenleme, arama, dışa aktarma ve Belge Otopsisi yerel olarak çalışır.
-        Yardım içeriği ve sistem bilgileri de yereldir.</p>
-        <p>MyMemory ve Google çevirisi seçili metni dış hizmete gönderir.
-        DOI / kaynak kontrolü, DOI kimliklerini Crossref’e gönderir. Bu işlemlerden önce onay istenir.</p>
+        """<p><b>%100 Yerel (cihazdan veri çıkmaz):</b> PDF görüntüleme, düzenleme, arama, dışa aktarma, yerel OCR,
+        Akıllı Tablo Çıkarıcı, Çoklu PDF Vaka Odası, Belge Otopsisi, AI Asistanı (çevrimdışı BM25/MMR özet ve soru-cevap),
+        yerel LLM sunucuları (<code>localhost</code> / <code>127.0.0.1</code>), Argos çevrim dışı çeviri, yerel WinRT sesli okuma, yardım içeriği ve sistem bilgileri.</p>
+        <p><b>İsteğe bağlı çevrimiçi / bulut (açık onay gerektirir):</b></p>
+        <ul><li>MyMemory ve Google çevirisi seçili metni dış hizmete gönderir.</li>
+        <li>Kaynakça ve Alıntı aracında DOI sorgusu yalnızca tıkladığınızda ve onayınızla DOI kimliğini Crossref’e gönderir.</li>
+        <li>AI Asistanı’nda uzak HTTPS LLM sunucusu yalnızca yerel kilit kapatıldığında ve onayınızla seçili pasajları gönderir; TCKN, IBAN, kart, e-posta ve telefon numaraları varsayılan olarak gönderimden önce maskelenir.</li>
+        <li>Neural seslendirme seçilirse okunacak metin çevrimiçi ses hizmetine gönderilir.</li></ul>
         <p>Argos çevirisi model kurulduktan sonra çevrim dışı kullanılabilir; model indirme ayrıca internet gerektirir.</p>
         <p>Sistem bilgileri ekranı açık PDF adını, belge metnini, parolaları veya kullanıcı klasörünü raporlamaz.
         Kopyaladığınız bilgileri paylaşmadan önce kendiniz de inceleyebilirsiniz.</p>""", "Güvenlik"),
@@ -134,15 +138,19 @@ ARTICLES = (
         """<p>Quantoria PDF Studio Pro; PDF görüntüleme, oturum kurtarma, üçlü tıkla paragraf seçimi, akıllı blok metin ve vektör düzenleme,
         sayfa aralığı seçmeli birleştirme, canlı önizlemeli Filigran Stüdyosu, yerel İmza/Damga Kasası, PAdES-B/T dijital imza, PDF/A-2b dönüştürme,
         18 dilde doküman çevirisi, yerel AI Belge Asistanı (SSRF/PII/prompt-injection kalkanlı) ve WinRT/Neural Sesli Stüdyo araçlarını içerir.</p>
-        <p>Word düzeyinde tüm sayfa paragraf yeniden dizgisi, XFA / PDF içi JavaScript çalıştırma, çevrimiçi OCSP/CRL iptal denetimi,
-        harici güven listesi sunucuları ve PDF/UA tam etiketleme henüz sunulmaz.</p>
+        <p>Word düzeyinde tüm sayfa paragraf yeniden dizgisi, XFA dinamik formları, PDF içi JavaScript çalıştırma ve otomatik form hesaplamaları, çevrimiçi OCSP/CRL iptal denetimi,
+        harici güven listesi sunucuları ve PDF/UA tam otomatik etiketleme henüz sunulmaz. XFA, betikli ve hesaplamalı formlar açılışta ve Belge Otopsisi’nde tespit edilip uyarılır; betikler çalıştırılmaz.
+        Preflight ve PDF/A ekranında salt okunur erişilebilirlik ve PDF/UA ön denetimi bulunur; düzenlemelerde mevcut etiket yapısı korunur.</p>
         <p>Belge Otopsisi ve 5 katmanlı AI İzi Denetçisi bulguları karar destek amaçlıdır; tek başına hukuki veya akademik hüküm yerine geçmez.
+        Türkçe çevrimdışı AI özet/soru-cevap, otomatik akademik künye çıkarımı, tablo çıkarımı ve çoklu PDF karşılaştırma akışları
+        <b>henüz bağımsız kullanıcı araştırmasıyla doğrulanmamış farklılaşma hipotezleridir</b>; doğruluk belge düzeni ve tarama kalitesine göre değişebilir, çıktıları mutlaka alıntılanan kaynak sayfa üzerinde kontrol edin.
         Yerel yazım önerileri tam Türkçe morfolojik yazım denetimi sağlamaz.</p>"""),
     Article("legal", "Bağımsızlık, Standartlar ve Açık Kaynak Lisansı (AGPLv3)", "Uygulama",
         """<p><b>Quantoria PDF Studio Pro</b>, ISO 32000 PDF standardı ve ISO 19005-2 (PDF/A-2b) arşiv uyumluluğu esas alınarak geliştirilmiş
         tamamen bağımsız ve açık kaynaklı bir masaüstü yazılımıdır. Üçüncü taraf PDF yazılım üreticileri veya markalarıyla hiçbir ilişkisi, sponsorluğu ya da ortaklığı yoktur.</p>
-        <p>Telif Hakkı © 2026 Quantoria Labs. Bu yazılım, <b>GNU Affero General Public License v3.0 veya sonrası (AGPL-3.0-or-later)</b> kapsamında özgür yazılımdır.
-        Uygulama <b>hiçbir garanti olmaksızın ("OLDUĞU GİBİ")</b> sunulmaktadır; herkes aynı lisans koşulları altında kaynak kodunu inceleyebilir, değiştirebilir ve yeniden dağıtabilir.</p>
+        <ul><li><b>Fiyat:</b> Ücretsiz (0 TL) — abonelik, reklam, deneme süresi veya özellik kilidi yoktur.</li>
+        <li><b>Lisans:</b> Telif Hakkı © 2026 Quantoria Labs. <b>GNU Affero General Public License v3.0 veya sonrası (AGPL-3.0-or-later)</b> kapsamında özgür yazılımdır.</li>
+        <li><b>Özgürlük ve Yükümlülük:</b> Kaynak kodunu inceleyebilir, değiştirebilir ve aynı lisans koşulları altında karşılık gelen kaynak kodunu sunarak yeniden dağıtabilirsiniz. Uygulama <b>hiçbir garanti olmaksızın ("OLDUĞU GİBİ")</b> sunulmaktadır.</li></ul>
         <p>Tam lisans metni ve kaynak kod erişim bilgileri uygulama klasöründeki <code>LICENSE</code>, <code>THIRD_PARTY_NOTICES.txt</code>,
         <code>assets/DEJAVU_LICENSE.txt</code> ve <code>ICONS_LICENSE.md</code> dosyalarında yer alır.</p>"""),
     Article("about", "Quantoria PDF Studio hakkında", "Uygulama",

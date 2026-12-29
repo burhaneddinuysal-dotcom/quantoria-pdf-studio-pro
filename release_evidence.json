@@ -15,7 +15,7 @@
   },
   "full_test_suite": {
     "status": "pass",
-    "evidence": "2026-12-25: pytest -q -> 402 passed (exit 0); ucretsiz GNU AGPL-3.0-or-later modunda Microsoft Store satin alma penceresinin kapatilmasi, GIL serbest birakan winspool.drv yazici sorgusu (0.214s acilis), Windows GDI yatay/dikey viewport duzeltmesi, sanal yazici tembel ilerleme penceresi, yerel yazici ozellikleri senkronizasyonu ve canli onizlemeli yazdirma studyosu dahil."
+    "evidence": "2026-12-29: pytest -q -> 490 passed, 1 warning (exit 0); KOMUT 01-18 kapsamindaki redaksiyon sinirlari, guvenli kayit/yedek, geri alma/butunluk, uyumluluk kumesi, yapiskan notlar, islem ilerlemesi, sifreli form, karmasik form sinirlari, sertifika/CRL guven denetimi, erisilebilirlik/PDF-UA on denetimi, secim gorunurlugu, dil/hata tutarliligi, arama/OCR onerisi, arka plan kucuk resimler, OCR on-isleme ve metin duzenleme, isbirligi yanit/durum/birlesme/catisma korumasi, Turkce AI alinti/yerel-bulut seffafligi ve cokme sonrasi kurtarma testleri dahil."
   },
   "windows_ui_and_recovery": {
     "status": "pass",

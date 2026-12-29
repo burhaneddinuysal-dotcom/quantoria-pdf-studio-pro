@@ -173,7 +173,8 @@ class SecurityDialog(QDialog):
                 f"İzinler — Yazdırma: {'Açık' if p['print'] else 'Kapalı'}  •  "
                 f"Kopyalama: {'Açık' if p['copy'] else 'Kapalı'}  •  "
                 f"Düzenleme: {'Açık' if p['modify'] else 'Kapalı'}  •  "
-                f"Açıklama: {'Açık' if p['annotate'] else 'Kapalı'}"
+                f"Açıklama: {'Açık' if p['annotate'] else 'Kapalı'}  •  "
+                f"Form: {'Açık' if p.get('form', p['annotate']) else 'Kapalı'}"
             )
         except Exception as exc:
             lbl.setText(f"Güvenlik durumu okunamadı: {exc}")
@@ -209,6 +210,11 @@ class SecurityDialog(QDialog):
         self.annot_chk.setChecked(True)
         self.access_chk = QCheckBox("Ekran okuyucu / erişilebilirlik erişimine izin ver")
         self.access_chk.setChecked(True)
+        self.flatten_forms_chk = QCheckBox("Etkileşimli form alanlarını düzleştir (tarayıcı uyumluluğu)")
+        self.flatten_forms_chk.setChecked(False)
+        self.flatten_forms_chk.setToolTip(
+            "Açılış parolalı PDF'lerde bazı tarayıcı görüntüleyicileri etkileşimli form katmanını gizleyebilir; düzleştirme değerleri sayfaya kalıcı olarak gömer."
+        )
 
         ef.addRow("Açılış Parolası (User):", self.user_pw)
         ef.addRow("Açılış Parolası (Tekrar):", self.user_confirm)
@@ -219,6 +225,7 @@ class SecurityDialog(QDialog):
         ef.addRow("", self.modify_chk)
         ef.addRow("", self.annot_chk)
         ef.addRow("", self.access_chk)
+        ef.addRow("", self.flatten_forms_chk)
         self.tabs.addTab(enc_w, "AES-256 Şifrele ve Kısıtla")
 
         # Tab 1: Decrypt
@@ -274,6 +281,7 @@ class SecurityDialog(QDialog):
             "allow_modify": self.modify_chk.isChecked(),
             "allow_annotate": self.annot_chk.isChecked(),
             "allow_accessibility": self.access_chk.isChecked(),
+            "flatten_forms": self.flatten_forms_chk.isChecked(),
         }
 
 

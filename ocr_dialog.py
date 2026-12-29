@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
     QLineEdit, QProgressBar, QPushButton, QVBoxLayout,
 )
 from ocr_tools import installed_languages, ocr_steps, OcrResult
@@ -46,6 +46,9 @@ class OcrDialog(QDialog):
             self.dpi.addItem(f"{value} DPI", value)
         self.dpi.setCurrentIndex(1)
         form.addRow("Çözünürlük", self.dpi)
+        self.preprocess = QCheckBox("Eğiklik düzeltme, temizleme ve sütun sırası (önerilen)")
+        self.preprocess.setChecked(True)
+        form.addRow("", self.preprocess)
         self.path = QLineEdit()
         self.path.setReadOnly(True)
         self.browse = QPushButton("Konum seç…")
@@ -86,7 +89,7 @@ class OcrDialog(QDialog):
             self.overwrite = Path(path).exists()
 
     def set_busy(self, busy):
-        for widget in (self.language, self.pages, self.dpi, self.browse, self.start_button):
+        for widget in (self.language, self.pages, self.dpi, self.preprocess, self.browse, self.start_button):
             widget.setEnabled(not busy)
         self.range.setEnabled(not busy and self.pages.currentIndex() == 2)
         self.close_button.setText("Vazgeç" if busy else "Kapat")
@@ -99,7 +102,7 @@ class OcrDialog(QDialog):
             pages = [self.current_page] if mode == 1 else (parse_pages(self.range.text(), self.page_count) if mode == 2 else None)
             self.steps = ocr_steps(self.source, self.path.text(), password=self.password, pages=pages,
                                    language=self.language.currentData(), dpi=self.dpi.currentData(),
-                                   overwrite=self.overwrite)
+                                   overwrite=self.overwrite, preprocess=self.preprocess.isChecked())
             self.output = None
             self.set_busy(True)
             self.timer.start()

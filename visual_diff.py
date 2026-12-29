@@ -24,7 +24,12 @@ def _open_pdfium(path: str, password: str | None = None) -> pdfium.PdfDocument:
     if not target.is_file():
         raise FileNotFoundError(f"PDF bulunamadı: {target}")
     try:
-        return pdfium.PdfDocument(str(target), password=password)
+        doc = pdfium.PdfDocument(str(target), password=password)
+        try:
+            doc.init_forms(config=pdfium.raw.FPDF_FORMFILLINFO(version=2, xfa_disabled=True))
+        except Exception:
+            pass
+        return doc
     except Exception as exc:
         msg = str(exc).lower()
         if "password" in msg or "security" in msg:

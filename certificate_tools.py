@@ -6,6 +6,11 @@ from pathlib import Path
 import tempfile
 import uuid
 
+from asn1crypto import crl as asn1_crl
+from asn1crypto import ocsp as asn1_ocsp
+from asn1crypto import pem as asn1_pem
+from asn1crypto import x509 as asn1_x509
+from cryptography import x509 as crypto_x509
 from pyhanko.keys import load_certs_from_pemder
 from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
 from pyhanko.pdf_utils.reader import PdfFileReader
@@ -31,6 +36,11 @@ class SignatureReport:
     ltv_dss_present: bool = False
     dss_summary: str = ""
     docmdp_ok: bool | None = None
+    revoked: bool = False
+    revocation_status: str = "not_checked_offline"
+    trust_status: str = "unverifiable_no_roots"
+    timestamp_trusted: bool | None = None
+    modification_status: str = "none"
 
     def to_dict(self) -> dict:
         return {
@@ -40,11 +50,16 @@ class SignatureReport:
             "intact": self.intact,
             "valid": self.valid,
             "trusted": self.trusted,
+            "trust_status": self.trust_status,
+            "revoked": self.revoked,
+            "revocation_status": self.revocation_status,
             "coverage": self.coverage,
             "modification": self.modification,
+            "modification_status": self.modification_status,
             "subfilter": self.subfilter,
             "has_timestamp": self.has_timestamp,
             "timestamp_time": self.timestamp_time,
+            "timestamp_trusted": self.timestamp_trusted,
             "ltv_dss_present": self.ltv_dss_present,
             "dss_summary": self.dss_summary,
             "docmdp_ok": self.docmdp_ok,
@@ -70,17 +85,132 @@ def _inspect_dss(reader: PdfFileReader) -> tuple[bool, str]:
         return True, "DSS mevcut"
 
 
-def verify_signatures(source, roots=()):
+def _load_crls_from_paths(paths) -> list[asn1_crl.CertificateList]:
+    loaded: list[asn1_crl.CertificateList] = []
+    for raw_path in paths or ():
+        path = Path(raw_path)
+        try:
+            data = path.read_bytes()
+            if asn1_pem.detect(data):
+                for _type_name, _headers, der_bytes in asn1_pem.unarmor(data, multiple=True):
+                    loaded.append(asn1_crl.CertificateList.load(der_bytes))
+            else:
+                loaded.append(asn1_crl.CertificateList.load(data))
+        except Exception as exc:
+            raise ValueError(f"CRL dosyası okunamadı ({path.name}): {exc}") from exc
+    return loaded
+
+
+def _extract_dss_objects(reader: PdfFileReader) -> tuple[list, list, list]:
+    certs: list = []
+    crls: list = []
+    ocsps: list = []
+    dss_entry = reader.root.get("/DSS")
+    if dss_entry is None:
+        return certs, crls, ocsps
+    try:
+        dss_obj = dss_entry.get_object() if hasattr(dss_entry, "get_object") else dss_entry
+        if not hasattr(dss_obj, "get"):
+            return certs, crls, ocsps
+    except Exception:
+        return certs, crls, ocsps
+
+    def _stream_bytes(item) -> bytes | None:
+        try:
+            obj = item.get_object() if hasattr(item, "get_object") else item
+            if hasattr(obj, "data"):
+                return bytes(obj.data)
+            if isinstance(obj, (bytes, bytearray)):
+                return bytes(obj)
+        except Exception:
+            return None
+        return None
+
+    for key, loader, bucket in (
+        ("/Certs", asn1_x509.Certificate.load, certs),
+        ("/CRLs", asn1_crl.CertificateList.load, crls),
+        ("/OCSPs", asn1_ocsp.OCSPResponse.load, ocsps),
+    ):
+        raw_arr = dss_obj.get(key)
+        try:
+            arr = raw_arr.get_object() if hasattr(raw_arr, "get_object") else (raw_arr or ())
+        except Exception:
+            continue
+        for item in arr:
+            raw = _stream_bytes(item)
+            if not raw:
+                continue
+            try:
+                bucket.append(loader(raw))
+            except Exception:
+                continue
+    return certs, crls, ocsps
+
+
+def _check_direct_crls(signer_cert, issuer_candidates, crls) -> str | None:
+    if not crls or not issuer_candidates:
+        return None
+    try:
+        signer_x = crypto_x509.load_der_x509_certificate(signer_cert.dump())
+    except Exception:
+        return None
+    issuers_x = []
+    for cand in issuer_candidates:
+        try:
+            issuers_x.append(crypto_x509.load_der_x509_certificate(cand.dump()))
+        except Exception:
+            continue
+    if not issuers_x:
+        return None
+    checked_good = False
+    for crl_asn1 in crls:
+        try:
+            crl_x = crypto_x509.load_der_x509_crl(crl_asn1.dump())
+        except Exception:
+            continue
+        if crl_x.issuer != signer_x.issuer:
+            continue
+        verified_issuer = False
+        for cand_x in issuers_x:
+            if cand_x.subject != crl_x.issuer:
+                continue
+            try:
+                if crl_x.is_signature_valid(cand_x.public_key()):
+                    verified_issuer = True
+                    break
+            except Exception:
+                continue
+        if not verified_issuer:
+            continue
+        try:
+            if crl_x.get_revoked_certificate_by_serial_number(signer_x.serial_number) is not None:
+                return "revoked"
+            checked_good = True
+        except Exception:
+            continue
+    return "checked_good" if checked_good else None
+
+
+def verify_signatures(source, roots=(), crls=()):
     certificates = list(load_certs_from_pemder([str(p) for p in roots])) if roots else []
+    local_crls = _load_crls_from_paths(crls) if crls else []
     result = []
     with open(source, "rb") as stream:
         reader = PdfFileReader(stream)
         if reader.encrypted:
             raise ValueError("Doğrulama için parolasız bir PDF seçin.")
         ltv_dss_present, dss_summary = _inspect_dss(reader)
+        dss_certs, dss_crls, dss_ocsps = _extract_dss_objects(reader)
+        all_crls = [*local_crls, *dss_crls]
         for signature in reader.embedded_signatures:
-            context = ValidationContext(trust_roots=certificates, allow_fetching=False,
-                                        revocation_mode="soft-fail")
+            context = ValidationContext(
+                trust_roots=certificates,
+                other_certs=dss_certs or None,
+                crls=all_crls or None,
+                ocsps=dss_ocsps or None,
+                allow_fetching=False,
+                revocation_mode="soft-fail",
+            )
             status = validate_pdf_signature(signature, context)
             cert = signature.signer_cert
             subfilter = str(signature.sig_object.get("/SubFilter", ""))
@@ -91,18 +221,60 @@ def verify_signatures(source, roots=()):
                 ts_dt.isoformat() if ts_dt is not None and hasattr(ts_dt, "isoformat")
                 else (str(ts_dt) if ts_dt else "")
             )
+            timestamp_trusted = bool(getattr(ts, "trusted", False)) if has_timestamp else None
             docmdp_ok = getattr(status, "docmdp_ok", None)
+
+            revoked = bool(getattr(status, "revoked", False))
+            issuer_candidates = [
+                *certificates,
+                *dss_certs,
+                *list(getattr(signature, "other_embedded_certs", ()) or ()),
+            ]
+            direct_crl = _check_direct_crls(cert, issuer_candidates, all_crls)
+            if revoked or direct_crl == "revoked":
+                revoked = True
+                revocation_status = "revoked"
+            elif direct_crl == "checked_good" or (bool(dss_ocsps) and bool(status.trusted)):
+                revocation_status = "checked_good"
+            else:
+                revocation_status = "not_checked_offline"
+
+            effective_trusted = bool(status.trusted) and not revoked
+            if revoked:
+                trust_status = "revoked"
+            elif effective_trusted:
+                trust_status = "trusted"
+            elif not certificates:
+                trust_status = "unverifiable_no_roots"
+            else:
+                trust_status = "untrusted"
+
+            mod_str = str(status.modification_level)
+            if not status.intact:
+                modification_status = "tampered"
+            elif docmdp_ok is False or mod_str == "ModificationLevel.OTHER":
+                modification_status = "disallowed_changes"
+            elif mod_str != "ModificationLevel.NONE":
+                modification_status = "allowed_changes"
+            else:
+                modification_status = "none"
+
             result.append(SignatureReport(
                 signature.field_name, cert.subject.human_friendly,
                 cert.sha256.hex().upper(), bool(status.intact), bool(status.valid),
-                bool(status.trusted), str(status.coverage),
-                str(status.modification_level), status.pretty_print_details(),
+                effective_trusted, str(status.coverage),
+                mod_str, status.pretty_print_details(),
                 subfilter=subfilter,
                 has_timestamp=has_timestamp,
                 timestamp_time=timestamp_time,
                 ltv_dss_present=ltv_dss_present,
                 dss_summary=dss_summary,
                 docmdp_ok=docmdp_ok,
+                revoked=revoked,
+                revocation_status=revocation_status,
+                trust_status=trust_status,
+                timestamp_trusted=timestamp_trusted,
+                modification_status=modification_status,
             ))
     return result
 
@@ -148,9 +320,13 @@ def export_signature_report(
                 f"Belge bütünlüğü: {r.intact}",
                 f"Kriptografik imza: {r.valid}",
                 f"Seçilen köklere güven: {r.trusted}",
+                f"Güven durumu: {r.trust_status}",
+                f"İptal durumu (OCSP/CRL): {r.revocation_status}",
                 f"Zaman Damgası (RFC 3161): {ts_str}",
+                f"Zaman damgası güveni: {r.timestamp_trusted}",
                 f"LTV / DSS: {r.dss_summary or ('Mevcut' if r.ltv_dss_present else 'Yok')}",
                 f"DocMDP: {r.docmdp_ok}",
+                f"İmza sonrası değişiklik: {r.modification_status}",
                 f"Kapsama: {r.coverage}",
                 f"Değişiklik: {r.modification}",
                 "",

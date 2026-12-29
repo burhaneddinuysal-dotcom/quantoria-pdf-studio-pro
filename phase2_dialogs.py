@@ -46,6 +46,11 @@ class CaseRoomDialog(QDialog):
         top_lbl.setWordWrap(True)
         root.addWidget(top_lbl)
 
+        self.processing_badge = QLabel(tr("Veri İşleme: %100 Yerel / Çevrimdışı (veriler cihazdan çıkmaz)"))
+        self.processing_badge.setObjectName("inspectorBadge")
+        self.processing_badge.setWordWrap(True)
+        root.addWidget(self.processing_badge)
+
         btn_row = QHBoxLayout()
         for label, cb, sec in (
             ("PDF Ekle…", self._pick_pdfs, True),
@@ -163,8 +168,12 @@ class CaseRoomDialog(QDialog):
         page = max(0, int(data.get("page", 1)) - 1)
         if path and hasattr(self.owner, "open_path"):
             tab = self.owner.open_path(path)
-            if tab is not None and hasattr(tab, "goto"):
-                tab.goto(page)
+            if tab is not None:
+                quote = str(data.get("quote") or "")
+                if quote and hasattr(tab, "jump_to_quote"):
+                    tab.jump_to_quote(page, quote)
+                elif hasattr(tab, "goto"):
+                    tab.goto(page)
                 if hasattr(self.owner, "refresh"):
                     self.owner.refresh()
 
@@ -199,7 +208,10 @@ class CaseRoomDialog(QDialog):
                 row = QListWidgetItem(
                     f"[{cat}] {it['file']} (S.{it['page']}, {it['severity'].upper()}): {it['excerpt']}"
                 )
-                row.setData(Qt.ItemDataRole.UserRole, {"path": it["path"], "page": it["page"]})
+                row.setData(
+                    Qt.ItemDataRole.UserRole,
+                    {"path": it["path"], "page": it["page"], "quote": it["excerpt"]},
+                )
                 self.risk_list.addItem(row)
         if self.risk_list.count() == 0:
             empty = QListWidgetItem(tr("Risk bulunamadı."))
@@ -220,8 +232,14 @@ class CaseRoomDialog(QDialog):
             QMessageBox.warning(self, tr("Vaka Odası"), str(exc))
             return []
         for h in hits:
-            row = QListWidgetItem(f"{h['file']} — S.{h['page']} (Skor {h['score']})\n{h['excerpt']}")
-            row.setData(Qt.ItemDataRole.UserRole, {"path": h["path"], "page": h["page"]})
+            quote = str(h.get("quote") or h["excerpt"][:200])
+            row = QListWidgetItem(
+                f"{h['file']} — S.{h['page']} (Skor {h['score']})\n“{quote}”"
+            )
+            row.setData(
+                Qt.ItemDataRole.UserRole,
+                {"path": h["path"], "page": h["page"], "quote": quote},
+            )
             self.qa_list.addItem(row)
         if not hits:
             empty = QListWidgetItem(tr("Bu soruya uyan pasaj bulunamadı."))

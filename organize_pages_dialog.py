@@ -189,6 +189,10 @@ class OrganizePagesDialog(QDialog):
     def _render_pdf_thumbs(self, path: str, password: str | None, indices: list[int]):
         doc = pdfium.PdfDocument(path, password=password)
         try:
+            doc.init_forms(config=pdfium.raw.FPDF_FORMFILLINFO(version=2, xfa_disabled=True))
+        except Exception:
+            pass
+        try:
             for idx in indices:
                 key = (path, idx)
                 if key in self._base_pixmaps or not 0 <= idx < len(doc):

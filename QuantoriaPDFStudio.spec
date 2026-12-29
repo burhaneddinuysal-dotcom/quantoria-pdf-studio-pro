@@ -71,6 +71,8 @@ hiddenimports = [
     'pro_workspace_dialogs',
     'production_recovery',
     'reading_tools',
+    'redaction_dialog',
+    'safe_save_dialog',
     'search_engine',
     'security_tools',
     'selection_gestures',

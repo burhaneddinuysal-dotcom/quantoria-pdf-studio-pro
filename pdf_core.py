@@ -82,58 +82,131 @@ def extract(path: str, page_indices: list[int], output: str, password: str | Non
         raise
 
 
+def _open_fitz(path: str, password: str | None):
+    import fitz
+    doc = fitz.open(str(path))
+    if doc.needs_pass and not doc.authenticate(password or ''):
+        doc.close()
+        raise ValueError('PDF parolası eksik veya hatalı.')
+    return doc
+
+
+def _save_fitz(doc, target: Path) -> Path:
+    """Save via PyMuPDF to preserve full object trees (TOC, attachments, forms, annots) atomically."""
+    import fitz
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            prefix='.quantoria-', suffix='.pdf', dir=target.parent, delete=False
+        ) as handle:
+            tmp = Path(handle.name)
+        doc.save(str(tmp), garbage=4, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+        os.replace(tmp, target)
+        return target
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def _snapshot_embfiles(doc) -> list[tuple[str, bytes, dict]]:
+    items = []
+    for name in list(doc.embfile_names() or ()):
+        try:
+            items.append((name, doc.embfile_get(name), doc.embfile_info(name) or {}))
+        except Exception:
+            continue
+    return items
+
+
+def _restore_embfiles(doc, items: list[tuple[str, bytes, dict]]) -> None:
+    if not items:
+        return
+    existing = set(doc.embfile_names() or ())
+    for name, payload, info in items:
+        if name in existing:
+            continue
+        kwargs = {}
+        if info.get('filename'):
+            kwargs['filename'] = info['filename']
+        if info.get('desc'):
+            kwargs['desc'] = info['desc']
+        try:
+            doc.embfile_add(name, payload, **kwargs)
+        except Exception:
+            continue
+
+
 def delete_pages(path: str, page_indices: list[int], output: str, password: str | None = None) -> Path:
     target = _check_output(output, [path])
-    reader = _read(path, password)
-    remove = set(page_indices)
-    if not remove or any(i < 0 or i >= len(reader.pages) for i in remove):
-        raise ValueError('Geçerli sayfa numarası seçilmedi.')
-    if len(remove) >= len(reader.pages):
-        raise ValueError('Belgenin bütün sayfaları silinemez.')
-    writer = PdfWriter()
+    doc = _open_fitz(path, password)
     try:
-        for i, page in enumerate(reader.pages):
-            if i not in remove:
-                writer.add_page(page)
-        return _save(writer, target)
-    except Exception:
-        writer.close()
-        raise
+        remove = set(page_indices)
+        if not remove or any(i < 0 or i >= len(doc) for i in remove):
+            raise ValueError('Geçerli sayfa numarası seçilmedi.')
+        if len(remove) >= len(doc):
+            raise ValueError('Belgenin bütün sayfaları silinemez.')
+        embfiles = _snapshot_embfiles(doc)
+        doc.delete_pages(sorted(remove))
+        _restore_embfiles(doc, embfiles)
+        return _save_fitz(doc, target)
+    finally:
+        doc.close()
 
 
 def rotate(path: str, page_indices: list[int], degrees: int, output: str, password: str | None = None) -> Path:
     if degrees not in (90, 180, 270):
         raise ValueError('Döndürme açısı 90, 180 veya 270 olmalıdır.')
     target = _check_output(output, [path])
-    reader = _read(path, password)
-    indexes = set(page_indices)
-    if not indexes or any(i < 0 or i >= len(reader.pages) for i in indexes):
-        raise ValueError('Geçerli sayfa numarası seçilmedi.')
-    writer = PdfWriter()
+    doc = _open_fitz(path, password)
     try:
-        for i, page in enumerate(reader.pages):
-            if i in indexes:
-                page.rotate(degrees)
-            writer.add_page(page)
-        return _save(writer, target)
-    except Exception:
-        writer.close()
-        raise
+        indexes = set(page_indices)
+        if not indexes or any(i < 0 or i >= len(doc) for i in indexes):
+            raise ValueError('Geçerli sayfa numarası seçilmedi.')
+        for i in indexes:
+            page = doc[i]
+            page.set_rotation((page.rotation + degrees) % 360)
+        return _save_fitz(doc, target)
+    finally:
+        doc.close()
 
 
 def encrypt(path: str, output: str, password: str, source_password: str | None = None) -> Path:
     if not password:
         raise ValueError('Boş parola kullanılamaz.')
+    import fitz
     target = _check_output(output, [path])
-    reader = _read(path, source_password)
-    writer = PdfWriter()
+    doc = _open_fitz(path, source_password)
+    tmp: Path | None = None
     try:
-        writer.append(reader)
-        writer.encrypt(password, algorithm='AES-256')
-        return _save(writer, target)
-    except Exception:
-        writer.close()
-        raise
+        perms = (
+            fitz.PDF_PERM_PRINT
+            | fitz.PDF_PERM_PRINT_HQ
+            | fitz.PDF_PERM_COPY
+            | fitz.PDF_PERM_MODIFY
+            | fitz.PDF_PERM_ASSEMBLE
+            | fitz.PDF_PERM_ANNOTATE
+            | fitz.PDF_PERM_FORM
+            | fitz.PDF_PERM_ACCESSIBILITY
+        )
+        with tempfile.NamedTemporaryFile(
+            prefix='.quantoria-enc-', suffix='.pdf', dir=target.parent, delete=False
+        ) as handle:
+            tmp = Path(handle.name)
+        doc.save(
+            str(tmp),
+            garbage=4,
+            deflate=True,
+            encryption=fitz.PDF_ENCRYPT_AES_256,
+            user_pw=password,
+            owner_pw=password,
+            permissions=perms,
+        )
+        os.replace(tmp, target)
+        return target
+    finally:
+        doc.close()
+        if tmp is not None and tmp.exists():
+            tmp.unlink(missing_ok=True)
 
 
 def metadata(path: str, password: str | None = None) -> dict[str, str]:
@@ -165,19 +238,31 @@ def parse_pages(spec: str, count: int) -> list[int]:
 
 
 def reorder(path: str, order: list[int], output: str, password: str | None = None) -> Path:
-    """Reorder all pages according to a zero-based permutation."""
+    """Reorder all pages according to a zero-based permutation while preserving document objects."""
     target = _check_output(output, [path])
-    reader = _read(path, password)
-    if len(order) != len(reader.pages) or set(order) != set(range(len(reader.pages))):
-        raise ValueError('Sıralama tüm sayfaları tam bir kez içermelidir.')
-    writer = PdfWriter()
+    doc = _open_fitz(path, password)
     try:
-        for index in order:
-            writer.add_page(reader.pages[index])
-        return _save(writer, target)
-    except Exception:
-        writer.close()
-        raise
+        if len(order) != len(doc) or set(order) != set(range(len(doc))):
+            raise ValueError('Sıralama tüm sayfaları tam bir kez içermelidir.')
+        embfiles = _snapshot_embfiles(doc)
+        old_toc = doc.get_toc(simple=False)
+        remap = {old_idx + 1: new_idx + 1 for new_idx, old_idx in enumerate(order)}
+        doc.select(list(order))
+        _restore_embfiles(doc, embfiles)
+        if old_toc and not doc.get_toc():
+            new_toc = []
+            for entry in old_toc:
+                new_entry = list(entry)
+                if len(new_entry) >= 3 and new_entry[2] in remap:
+                    new_entry[2] = remap[new_entry[2]]
+                new_toc.append(new_entry)
+            try:
+                doc.set_toc(new_toc)
+            except Exception:
+                pass
+        return _save_fitz(doc, target)
+    finally:
+        doc.close()
 
 
 def split_every(path: str, pages_per_file: int, output_folder: str,
@@ -216,33 +301,42 @@ def split_every(path: str, pages_per_file: int, output_folder: str,
 def add_note(path: str, page_index: int, text: str, output: str,
              x_fraction: float = .15, y_fraction: float = .80,
              password: str | None = None, author: str = "") -> Path:
-    """Add a PDF sticky-note annotation (not a flattened visual text overlay)."""
-    from pypdf.annotations import Text
-    reader = _read(path, password)
+    """Add a PDF sticky-note annotation while preserving all existing document objects."""
     target = _check_output(output, [path])
-    if not 0 <= page_index < len(reader.pages):
-        raise ValueError('Geçersiz sayfa.')
     if not text.strip():
         raise ValueError('Not boş olamaz.')
     if not (0 <= x_fraction <= 1 and 0 <= y_fraction <= 1):
         raise ValueError('Not koordinatı 0-1 arasında olmalıdır.')
-    writer = PdfWriter()
+    doc = _open_fitz(path, password)
     try:
-        writer.append(reader)
-        p = writer.pages[page_index]
-        box = p.mediabox
-        left, bottom = float(box.left), float(box.bottom)
-        width, height = float(box.width), float(box.height)
-        x, y = left + width*x_fraction, bottom + height*y_fraction
-        note = Text(rect=(x, y, x+22, y+22), text=text.strip(), open=False)
+        if not 0 <= page_index < len(doc):
+            raise ValueError('Geçersiz sayfa.')
+        page = doc[page_index]
+        x = page.rect.x0 + page.rect.width * x_fraction
+        y = page.rect.y0 + page.rect.height * (1.0 - y_fraction)
+        annot = page.add_text_annot((x, y), text.strip())
+        from annotation_manager import ensure_annot_nm, pdf_timestamp
+        ts = pdf_timestamp()
+        info = {"creationDate": ts, "modDate": ts}
         if author:
-            from pypdf.generic import NameObject, TextStringObject
-            note[NameObject("/T")] = TextStringObject(author)
-        writer.add_annotation(page_number=page_index, annotation=note)
-        return _save(writer, target)
-    except Exception:
-        writer.close()
-        raise
+            info["title"] = author
+        annot.set_info(info)
+        annot.update()
+        ensure_annot_nm(doc, annot.xref)
+        # Drop the auto-created /Popup companion so /Annots contains a single /Text note object;
+        # standard PDF viewers synthesize popup UI on click from the /Text annotation itself.
+        import re as _re
+        popup_key = doc.xref_get_key(annot.xref, 'Popup')
+        if popup_key[0] == 'xref':
+            popup_xref = int(popup_key[1].split()[0])
+            doc.xref_set_key(annot.xref, 'Popup', 'null')
+            ann_key = doc.xref_get_key(page.xref, 'Annots')
+            if ann_key[0] == 'array':
+                cleaned = _re.sub(rf'\b{popup_xref}\s+0\s+R\b', '', ann_key[1]).strip()
+                doc.xref_set_key(page.xref, 'Annots', cleaned)
+        return _save_fitz(doc, target)
+    finally:
+        doc.close()
 
 
 # v0.4: additional local document utilities.
@@ -298,6 +392,10 @@ def pdf_to_images(path: str, folder: str, scale: float = 1.5, password: str | No
     if not dest.is_dir(): raise FileNotFoundError('Hedef klasör bulunamadı.')
     if not .4 <= scale <= 4: raise ValueError('Ölçek 0.4 ile 4 arasında olmalı.')
     pdf=pdfium.PdfDocument(path, password=password)
+    try:
+        pdf.init_forms(config=pdfium.raw.FPDF_FORMFILLINFO(version=2, xfa_disabled=True))
+    except Exception:
+        pass
     outputs=[dest/f'{Path(path).stem}_sayfa_{i+1:03}.png' for i in range(len(pdf))]
     if any(p.exists() for p in outputs):
         pdf.close(); raise FileExistsError('Hedefte aynı adlı PNG dosyaları mevcut.')
@@ -396,10 +494,45 @@ def replace_text_at(path: str, page_index: int, target_rect: tuple[float,float,f
         box = fitz.Rect(*target_rect)
         if box.is_empty or box.is_infinite or not page.rect.intersects(box):
             raise ValueError('Düzenlenecek metin alanı geçersiz.')
-        if not any(fitz.Rect(w[:4]).intersects(box) for w in page.get_text('words')):
+        page_words = page.get_text('words')
+        if not any(fitz.Rect(w[:4]).intersects(box) for w in page_words):
             raise ValueError('Seçilen alanda düzenlenebilir metin bulunamadı. OCR gerekebilir.')
+        # Preserve table borders/shading and avoid colliding with right-hand neighbors.
+        from content_editor import _containing_cell, _find_table_cells, sample_background_color
+        _, cell_rects = _find_table_cells(page)
+        matched_cell = _containing_cell(box, cell_rects) if cell_rects else None
+        if matched_cell is not None:
+            inner_cell = fitz.Rect(
+                matched_cell.x0 + 1.2,
+                matched_cell.y0 + 1.2,
+                matched_cell.x1 - 1.2,
+                matched_cell.y1 - 1.2,
+            )
+            if inner_cell.is_empty or inner_cell.width < 4.0 or inner_cell.height < 4.0:
+                inner_cell = matched_cell
+            clipped_box = box & inner_cell
+            redact_box = clipped_box if not clipped_box.is_empty else box
+            fill_rgb = sample_background_color(page, redact_box, clip_rect=inner_cell)
+            cell_max_x1 = matched_cell.x1 - 2.0
+        else:
+            redact_box = box
+            fill_rgb = sample_background_color(page, box)
+            cell_max_x1 = page.rect.x1 - 8.0
+
+        box_cy = (box.y0 + box.y1) / 2.0
+        tol_y = max(box.height, 8.0) * 0.75
+        right_neighbors = [
+            w[0]
+            for w in page_words
+            if not fitz.Rect(w[:4]).intersects(box)
+            and abs(((w[1] + w[3]) / 2.0) - box_cy) <= tol_y
+            and w[0] >= box.x1 - 1.0
+        ]
+        neighbor_max_x1 = (min(right_neighbors) - 2.0) if right_neighbors else (page.rect.x1 - 8.0)
+        max_x1 = max(box.x1, min(cell_max_x1, neighbor_max_x1))
+
         # Redact content, rather than merely painting white over an underlying word.
-        page.add_redact_annot(box, fill=(1, 1, 1), cross_out=False)
+        page.add_redact_annot(redact_box, fill=fill_rgb, cross_out=False)
         page.apply_redactions(images=0, graphics=0, text=0)
         if new_text:
             # font file should be bundled. A cross-platform fallback is tested below.
@@ -412,21 +545,26 @@ def replace_text_at(path: str, page_index: int, target_rect: tuple[float,float,f
                     new_text.encode('latin-1')
                 except UnicodeEncodeError:
                     raise ValueError('Türkçe karakterler için Unicode yazı tipi dosyası gereklidir.')
-            # Expand towards right, but not onto another line. Warn if text cannot fit.
-            area = fitz.Rect(box.x0, max(0,box.y0-1), min(page.rect.x1-8, max(box.x1+20, box.x0+max(40, len(new_text)*8))), min(page.rect.y1, box.y1+5))
+            # Expand towards right, clamped to table cell wall and right-hand neighbor word.
+            area = fitz.Rect(
+                box.x0,
+                max(0, box.y0 - 1),
+                min(max_x1, max(box.x1 + 20, box.x0 + max(40, len(new_text) * 8))),
+                min(page.rect.y1, box.y1 + 5),
+            )
             inserted = False
-            for size in (max(7.0,min(18.0, box.height*.82)), 12.0, 10.0, 8.0, 6.0):
+            for size in (max(7.0, min(18.0, box.height * .82)), 12.0, 10.0, 8.0, 7.0, 6.0):
                 # one line only; failed attempts do not write anything
-                result = page.insert_textbox(area, new_text, fontsize=size, fontname=fname, color=(0,0,0), overlay=True)
+                result = page.insert_textbox(area, new_text, fontsize=size, fontname=fname, color=(0, 0, 0), overlay=True)
                 if result >= 0:
-                    inserted=True
+                    inserted = True
                     break
             if not inserted:
-                raise ValueError('Yeni metin seçilen alana sığmadı. Daha kısa metin deneyin.')
+                raise ValueError('Yeni metin sağdaki komşu metinle çakışmadan sığmadı. Daha kısa metin deneyin.')
         with tempfile.NamedTemporaryFile(mode='wb', suffix='.pdf', prefix='.quantoria-edit-',dir=target.parent,delete=False) as f:
             tmp=Path(f.name)
         # garbage=4 removes unreachable streams (including redacted original text).
-        doc.save(str(tmp), garbage=4, deflate=True)
+        doc.save(str(tmp), garbage=4, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP)
         os.replace(tmp,target)
         return target
     finally:
@@ -627,7 +765,7 @@ def insert_text_at(path: str, page_index: int, x: float, y: float, text: str,
         if result<0:raise ValueError('Metin sayfaya sığmadı. Daha kısa metin deneyin.')
         with tempfile.NamedTemporaryFile(mode='wb',suffix='.pdf',prefix='.quantoria-paste-',dir=target.parent,delete=False) as f:
             tmp=Path(f.name)
-        doc.save(str(tmp),garbage=4,deflate=True)
+        doc.save(str(tmp),garbage=4,deflate=True,encryption=fitz.PDF_ENCRYPT_KEEP)
         os.replace(tmp,target)
         return target
     finally:

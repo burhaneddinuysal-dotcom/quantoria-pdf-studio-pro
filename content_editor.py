@@ -62,10 +62,74 @@ def _resolve_font_file(font_name: str) -> str | None:
     return discover_system_fonts().get(font_name)
 
 
-def sample_background_color(page: fitz.Page, box: fitz.Rect) -> tuple[float, float, float]:
+def _match_available_font(raw_font: str, available: dict[str, str | None]) -> str:
+    """Map an embedded PDF font name to the closest selectable font in `available`."""
+    cleaned = str(raw_font or "").split("+", 1)[-1].lower()
+    mapping = (
+        ("times", ("Times New Roman", "Times-Roman")),
+        ("arial", ("Arial", "Helvetica")),
+        ("helv", ("Helvetica",)),
+        ("calibri", ("Calibri", "DejaVuSans")),
+        ("georgia", ("Georgia", "Times-Roman")),
+        ("verdana", ("Verdana", "DejaVuSans")),
+        ("tahoma", ("Tahoma", "DejaVuSans")),
+        ("segoe", ("Segoe UI", "DejaVuSans")),
+        ("consola", ("Consolas", "Courier")),
+        ("cour", ("Courier",)),
+        ("mono", ("Courier",)),
+        ("dejavu", ("DejaVuSans",)),
+    )
+    for token, candidates in mapping:
+        if token in cleaned:
+            for cand in candidates:
+                if cand in available:
+                    return cand
+    if "DejaVuSans" in available:
+        return "DejaVuSans"
+    return next(iter(available), "Helvetica")
+
+
+def _find_table_cells(page: fitz.Page) -> tuple[list[fitz.Rect], list[fitz.Rect]]:
+    """Safely detect table bounding boxes and individual cell rectangles on `page`."""
+    table_bboxes: list[fitz.Rect] = []
+    cell_rects: list[fitz.Rect] = []
+    try:
+        found = page.find_tables()
+        for tbl in getattr(found, "tables", []):
+            tb = fitz.Rect(tbl.bbox)
+            if not tb.is_empty and not tb.is_infinite:
+                table_bboxes.append(tb)
+            for raw_cell in getattr(tbl, "cells", []) or []:
+                if not raw_cell:
+                    continue
+                cr = fitz.Rect(raw_cell)
+                if not cr.is_empty and not cr.is_infinite and cr.width >= 4.0 and cr.height >= 4.0:
+                    cell_rects.append(cr)
+    except Exception:
+        pass
+    return table_bboxes, cell_rects
+
+
+def _containing_cell(box: fitz.Rect, cell_rects: list[fitz.Rect]) -> fitz.Rect | None:
+    center = fitz.Point((box.x0 + box.x1) / 2.0, (box.y0 + box.y1) / 2.0)
+    matches = [cr for cr in cell_rects if cr.contains(center)]
+    if not matches:
+        return None
+    return min(matches, key=lambda r: r.width * r.height)
+
+
+def sample_background_color(
+    page: fitz.Page,
+    box: fitz.Rect,
+    clip_rect: fitz.Rect | None = None,
+) -> tuple[float, float, float]:
     """Sample median RGB background color from a 2px perimeter around `box`."""
     try:
         padded = fitz.Rect(box.x0 - 4, box.y0 - 4, box.x1 + 4, box.y1 + 4) & page.rect
+        if clip_rect is not None and not clip_rect.is_empty:
+            clipped = padded & clip_rect
+            if not clipped.is_empty and clipped.width >= 4 and clipped.height >= 4:
+                padded = clipped
         if padded.is_empty or padded.width < 4 or padded.height < 4:
             return (1.0, 1.0, 1.0)
         pix = page.get_pixmap(dpi=72, clip=padded, alpha=False)
@@ -100,45 +164,101 @@ def _int_color_to_rgb(color_int: int) -> tuple[float, float, float]:
 
 
 def list_text_blocks(source: str, page_index: int, password: str | None = None) -> list[dict]:
-    """Extract editable text blocks with bbox, text, dominant font size, and color."""
+    """Extract editable text blocks (splitting table cells individually) with font metadata."""
     doc = _document(source, password)
     try:
         if not 0 <= page_index < len(doc):
             raise ValueError("Sayfa numarası geçersiz.")
         page = doc[page_index]
+        available_fonts = discover_system_fonts()
+        _, cell_rects = _find_table_cells(page)
         raw = page.get_text("dict", sort=True)
-        blocks = []
-        for idx, block in enumerate(raw.get("blocks", [])):
+
+        normal_buckets: dict[int, list[tuple[tuple[int, int], str, list[float], list[tuple[float, float, float]], list[str], fitz.Rect]]] = {}
+        cell_buckets: dict[int, list[tuple[tuple[int, int], str, list[float], list[tuple[float, float, float]], list[str], fitz.Rect]]] = {}
+
+        for raw_idx, block in enumerate(raw.get("blocks", [])):
             if block.get("type") != 0:
                 continue
-            lines_text = []
-            sizes = []
-            colors = []
-            for line in block.get("lines", []):
-                spans = line.get("spans", [])
-                line_str = "".join(s.get("text", "") for s in spans).rstrip()
-                if line_str:
-                    lines_text.append(line_str)
-                for s in spans:
-                    if s.get("text", "").strip():
-                        sizes.append(float(s.get("size", 11.0)))
-                        colors.append(_int_color_to_rgb(int(s.get("color", 0))))
+            for line_idx, line in enumerate(block.get("lines", [])):
+                for span in line.get("spans", []):
+                    text = span.get("text", "")
+                    if not text.strip():
+                        continue
+                    srect = fitz.Rect(span["bbox"])
+                    if srect.is_empty:
+                        continue
+                    sz = float(span.get("size", 11.0))
+                    col = _int_color_to_rgb(int(span.get("color", 0)))
+                    fname = str(span.get("font", ""))
+                    matched_cell = _containing_cell(srect, cell_rects) if cell_rects else None
+                    if matched_cell is not None:
+                        cell_key = cell_rects.index(matched_cell)
+                        cell_buckets.setdefault(cell_key, []).append(
+                            ((raw_idx, line_idx), text, [sz], [col], [fname], srect)
+                        )
+                    else:
+                        normal_buckets.setdefault(raw_idx, []).append(
+                            ((raw_idx, line_idx), text, [sz], [col], [fname], srect)
+                        )
+
+        def _build_entry(items, raw_idx: int, cell_rect: fitz.Rect | None) -> dict | None:
+            line_groups: dict[tuple[int, int], list[str]] = {}
+            sizes: list[float] = []
+            colors: list[tuple[float, float, float]] = []
+            raw_fonts: list[str] = []
+            union = fitz.Rect()
+            for key, text, sz_l, col_l, fn_l, srect in items:
+                line_groups.setdefault(key, []).append(text)
+                sizes.extend(sz_l)
+                colors.extend(col_l)
+                raw_fonts.extend(fn_l)
+                union = srect if union.is_empty else (union | srect)
+            lines_text = ["".join(parts).rstrip() for parts in line_groups.values()]
+            lines_text = [ln for ln in lines_text if ln.strip()]
             full_text = "\n".join(lines_text).strip()
-            if not full_text:
-                continue
-            bbox = tuple(round(float(v), 2) for v in block["bbox"])
-            blocks.append({
-                "index": len(blocks),
-                "raw_index": idx,
-                "bbox": bbox,
+            if not full_text or union.is_empty:
+                return None
+            source_font = raw_fonts[0] if raw_fonts else ""
+            entry = {
+                "index": 0,
+                "raw_index": raw_idx,
+                "bbox": tuple(round(float(v), 2) for v in union),
                 "text": full_text,
                 "font_size": round(statistics.median(sizes), 1) if sizes else 11.0,
                 "color": colors[0] if colors else (0.0, 0.0, 0.0),
                 "line_count": len(lines_text),
-            })
+                "source_font": source_font,
+                "font_name": _match_available_font(source_font, available_fonts),
+                "in_table": cell_rect is not None,
+            }
+            if cell_rect is not None:
+                entry["cell_bbox"] = tuple(round(float(v), 2) for v in cell_rect)
+            return entry
+
+        blocks = []
+        for raw_idx, items in normal_buckets.items():
+            entry = _build_entry(items, raw_idx, None)
+            if entry:
+                blocks.append(entry)
+        for cell_idx, items in cell_buckets.items():
+            entry = _build_entry(items, -1 - cell_idx, cell_rects[cell_idx])
+            if entry:
+                blocks.append(entry)
+
+        blocks.sort(key=lambda b: (round(b["bbox"][1], 1), round(b["bbox"][0], 1)))
+        for idx, b in enumerate(blocks):
+            b["index"] = idx
         return blocks
     finally:
         doc.close()
+
+
+def _overlap_area(a: fitz.Rect, b: fitz.Rect) -> float:
+    inter = a & b
+    if inter.is_empty:
+        return 0.0
+    return inter.width * inter.height
 
 
 def replace_text_block(
@@ -153,8 +273,9 @@ def replace_text_block(
     align: int = 0,
     bg_color: tuple[float, float, float] | str | None = "auto",
     password: str | None = None,
+    allow_overflow: bool = False,
 ) -> Path:
-    """Permanently redact text inside `rect` and reflow `new_text` within the block."""
+    """Permanently redact text inside `rect` and reflow `new_text` within safe bounds."""
     if align not in (0, 1, 2, 3):
         raise ValueError("Hizalama 0 (sol), 1 (orta), 2 (sağ) veya 3 (iki yana) olmalıdır.")
     if not (4.0 <= float(font_size) <= 96.0):
@@ -168,14 +289,72 @@ def replace_text_block(
         if box.is_empty or box.is_infinite or not page.rect.intersects(box):
             raise ValueError("Düzenlenecek metin bloğu geçersiz.")
 
+        table_bboxes, cell_rects = _find_table_cells(page)
+        matched_cell = _containing_cell(box, cell_rects) if cell_rects else None
+        raw_blocks = page.get_text("dict").get("blocks", [])
+
+        clip_bg: fitz.Rect | None = None
+        if matched_cell is not None:
+            inner_cell = fitz.Rect(
+                matched_cell.x0 + 1.2,
+                matched_cell.y0 + 1.2,
+                matched_cell.x1 - 1.2,
+                matched_cell.y1 - 1.2,
+            )
+            if inner_cell.is_empty or inner_cell.width < 4.0 or inner_cell.height < 4.0:
+                inner_cell = matched_cell
+            clipped_box = box & inner_cell
+            redact_box = clipped_box if not clipped_box.is_empty else box
+            clip_bg = inner_cell
+            target_box = fitz.Rect(
+                matched_cell.x0 + 2.0,
+                matched_cell.y0 + 1.0,
+                max(matched_cell.x0 + 10.0, matched_cell.x1 - 2.0),
+                max(matched_cell.y0 + 6.0, matched_cell.y1 - 1.5),
+            )
+            safe_y1 = target_box.y1
+        else:
+            redact_box = box
+            target_box = fitz.Rect(
+                max(4.0, box.x0),
+                max(4.0, box.y0),
+                min(page.rect.x1 - 4.0, max(box.x1, box.x0 + 40.0)),
+                min(page.rect.y1 - 4.0, max(box.y1, box.y0 + font_size * 1.6)),
+            )
+            safe_y1 = page.rect.y1 - 8.0
+            if not allow_overflow:
+                box_area = max(1.0, box.width * box.height)
+                for ob in raw_blocks:
+                    ob_type = ob.get("type")
+                    if ob_type not in (0, 1):
+                        continue
+                    ob_rect = fitz.Rect(ob["bbox"])
+                    if ob_rect.is_empty:
+                        continue
+                    if ob_type == 0:
+                        min_area = max(1.0, min(box_area, ob_rect.width * ob_rect.height))
+                        if _overlap_area(box, ob_rect) >= 0.25 * min_area:
+                            continue
+                    # Horizontal overlap with target_box?
+                    if ob_rect.x1 <= target_box.x0 or ob_rect.x0 >= target_box.x1:
+                        continue
+                    if ob_rect.y0 >= box.y1 - 1.5:
+                        safe_y1 = min(safe_y1, ob_rect.y0 - 3.0)
+                for tb in table_bboxes:
+                    if tb.x1 <= target_box.x0 or tb.x0 >= target_box.x1:
+                        continue
+                    if tb.y0 >= box.y1 - 1.5:
+                        safe_y1 = min(safe_y1, tb.y0 - 3.0)
+            safe_y1 = max(target_box.y1, safe_y1)
+
         if bg_color == "auto":
-            fill_rgb = sample_background_color(page, box)
+            fill_rgb = sample_background_color(page, redact_box, clip_rect=clip_bg)
         elif bg_color is None:
             fill_rgb = (1.0, 1.0, 1.0)
         else:
             fill_rgb = tuple(max(0.0, min(1.0, float(c))) for c in bg_color)
 
-        page.add_redact_annot(box, fill=fill_rgb, cross_out=False)
+        page.add_redact_annot(redact_box, fill=fill_rgb, cross_out=False)
         page.apply_redactions(images=0, graphics=0, text=0)
 
         cleaned = new_text.strip()
@@ -187,7 +366,7 @@ def replace_text_block(
             else:
                 builtin_map = {
                     "Helvetica": "helv",
-                    "Times-Roman": "times",
+                    "Times-Roman": "tiro",
                     "Courier": "cour",
                 }
                 fname = builtin_map.get(font_name, "helv")
@@ -201,22 +380,16 @@ def replace_text_block(
                     fname = "QuantoriaBlockFont"
 
             rgb = tuple(max(0.0, min(1.0, float(c))) for c in color)
-            target_box = fitz.Rect(
-                max(4.0, box.x0),
-                max(4.0, box.y0),
-                min(page.rect.x1 - 4.0, max(box.x1, box.x0 + 40.0)),
-                min(page.rect.y1 - 4.0, max(box.y1, box.y0 + font_size * 1.6)),
-            )
+            expand_y1 = (page.rect.y1 - 8.0) if (allow_overflow and matched_cell is None) else safe_y1
+            expanded_box = fitz.Rect(target_box.x0, target_box.y0, target_box.x1, expand_y1)
 
-            # Try requested size first; if overflowing, expand downward up to page bottom,
-            # then step down font size gently so multi-line paragraphs reflow cleanly.
             inserted = False
-            candidate_boxes = [
-                target_box,
-                fitz.Rect(target_box.x0, target_box.y0, target_box.x1, page.rect.y1 - 8.0),
+            attempts = [
+                (target_box, (0.0, -0.5, -1.0)),
+                (expanded_box, (0.0, -0.5, -1.0, -1.5, -2.0, -3.0, -4.0, -5.0, -6.0)),
             ]
-            for area in candidate_boxes:
-                for step in (0.0, -1.0, -2.0, -3.5):
+            for area, steps in attempts:
+                for step in steps:
                     sz = max(6.0, float(font_size) + step)
                     rc = page.insert_textbox(
                         area,
@@ -233,7 +406,10 @@ def replace_text_block(
                 if inserted:
                     break
             if not inserted:
-                raise ValueError("Yeni metin bloğa sığmadı. Daha kısa metin veya daha küçük punto seçin.")
+                raise ValueError(
+                    "Yeni metin altındaki içerikle veya tablo sınırıyla çakışmadan bu alana sığmadı. "
+                    "Daha kısa metin veya daha küçük punto seçin."
+                )
 
         return _write(doc, source, output)
     finally:
@@ -297,9 +473,14 @@ def add_vector_annotation(
 
         annot.set_border(width=float(width))
         annot.set_opacity(float(opacity))
+        from annotation_manager import ensure_annot_nm, pdf_timestamp
+        ts = pdf_timestamp()
+        info = {"creationDate": ts, "modDate": ts}
         if author:
-            annot.set_info(title=author)
+            info["title"] = author
+        annot.set_info(info)
         annot.update()
+        ensure_annot_nm(doc, annot.xref)
         return _write(doc, source, output)
     finally:
         doc.close()

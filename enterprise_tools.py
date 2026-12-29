@@ -272,6 +272,147 @@ def auto_redact_pii(
         doc.close()
 
 
+def inspect_accessibility(source: str, password: str | None = None) -> dict:
+    """Read-only accessibility and PDF/UA preflight audit (does not auto-tag documents)."""
+    doc = _document(source, password)
+    try:
+        cat = doc.pdf_catalog()
+        st_kind, st_val = doc.xref_get_key(cat, "StructTreeRoot")
+        has_struct_tree = st_kind != "null"
+
+        def _resolve_dict_str(kind: str, val: str) -> str:
+            if kind == "null":
+                return ""
+            if kind == "xref":
+                m = re.match(r"\s*(\d+)\s+0\s+R", val or "")
+                if m:
+                    try:
+                        return doc.xref_object(int(m.group(1))) or ""
+                    except Exception:
+                        return ""
+            return val or ""
+
+        mi_kind, mi_val = doc.xref_get_key(cat, "MarkInfo")
+        mi_text = _resolve_dict_str(mi_kind, mi_val)
+        marked = bool(re.search(r"/Marked\s+true\b", mi_text, re.I))
+        tagged = bool(has_struct_tree and marked)
+
+        lang_kind, lang_val = doc.xref_get_key(cat, "Lang")
+        lang = ""
+        if lang_kind != "null" and lang_val:
+            lang = lang_val.strip().strip("()").strip()
+
+        title = str((doc.metadata or {}).get("title") or "").strip()
+        vp_kind, vp_val = doc.xref_get_key(cat, "ViewerPreferences")
+        vp_text = _resolve_dict_str(vp_kind, vp_val)
+        display_doc_title = bool(re.search(r"/DisplayDocTitle\s+true\b", vp_text, re.I))
+
+        xmp = doc.get_xml_metadata() or ""
+        has_pdfua_xmp = "pdfuaid:part" in xmp
+
+        struct_elem_count = 0
+        heading_count = 0
+        figure_count = 0
+        figures_with_alt = 0
+        tag_order_sample: list[str] = []
+        heading_tags = {"H", "H1", "H2", "H3", "H4", "H5", "H6"}
+
+        if has_struct_tree and st_kind == "xref":
+            m_root = re.match(r"\s*(\d+)\s+0\s+R", st_val or "")
+            if m_root:
+                visited: set[int] = set()
+                queue: list[int] = [int(m_root.group(1))]
+                cursor = 0
+                max_nodes = 5000
+                while cursor < len(queue) and len(visited) < max_nodes:
+                    xref = queue[cursor]
+                    cursor += 1
+                    if xref <= 0 or xref in visited:
+                        continue
+                    visited.add(xref)
+                    try:
+                        obj_text = doc.xref_object(xref) or ""
+                    except Exception:
+                        continue
+                    s_kind, s_val = doc.xref_get_key(xref, "S")
+                    if s_kind == "name" and s_val:
+                        role = s_val.lstrip("/")
+                        struct_elem_count += 1
+                        if len(tag_order_sample) < 25:
+                            tag_order_sample.append(role)
+                        if role in heading_tags:
+                            heading_count += 1
+                        if role == "Figure":
+                            figure_count += 1
+                            alt_kind, alt_val = doc.xref_get_key(xref, "Alt")
+                            alt_clean = (alt_val or "").strip()
+                            if alt_kind != "null" and alt_clean and alt_clean != "()":
+                                figures_with_alt += 1
+                    k_kind, k_val = doc.xref_get_key(xref, "K")
+                    if k_kind != "null" and k_val:
+                        for child_m in re.findall(r"(\d+)\s+0\s+R", k_val):
+                            cid = int(child_m)
+                            if cid not in visited:
+                                queue.append(cid)
+
+        figures_missing_alt = max(0, figure_count - figures_with_alt)
+        textless_pages = [
+            idx + 1 for idx, page in enumerate(doc) if not (page.get_text("text") or "").strip()
+        ]
+
+        issues: list[str] = []
+        if not tagged:
+            issues.append("Belgede tam etiket yapısı (/StructTreeRoot + /MarkInfo /Marked true) yok.")
+        if not lang:
+            issues.append("Belge dili (/Lang) tanımlanmamış.")
+        if not title:
+            issues.append("Belge başlığı (Title üstverisi) eksik.")
+        if not display_doc_title:
+            issues.append("ViewerPreferences /DisplayDocTitle true tanımlı değil.")
+        if not has_pdfua_xmp:
+            issues.append("PDF/UA XMP bildirimi (pdfuaid:part) bulunmuyor.")
+        if figures_missing_alt > 0:
+            issues.append(f"Alternatif metni (/Alt) eksik {figures_missing_alt} görsel etiketi (/Figure) var.")
+        if textless_pages:
+            issues.append(f"Metin katmanı olmayan sayfa sayısı: {len(textless_pages)} (OCR gerekebilir).")
+
+        pdfua_basic_checks_passed = bool(
+            tagged
+            and lang
+            and title
+            and display_doc_title
+            and has_pdfua_xmp
+            and figures_missing_alt == 0
+            and not textless_pages
+        )
+
+        return {
+            "has_struct_tree": has_struct_tree,
+            "marked": marked,
+            "tagged": tagged,
+            "lang": lang,
+            "title": title,
+            "display_doc_title": display_doc_title,
+            "has_pdfua_xmp": has_pdfua_xmp,
+            "struct_elem_count": struct_elem_count,
+            "heading_count": heading_count,
+            "figure_count": figure_count,
+            "figures_with_alt": figures_with_alt,
+            "figures_missing_alt": figures_missing_alt,
+            "tag_order_sample": tag_order_sample,
+            "textless_pages": textless_pages,
+            "issues": issues,
+            "pdfua_basic_checks_passed": pdfua_basic_checks_passed,
+            "pdfua_tagging_supported": False,
+            "boundary_note": (
+                "Salt okunur erişilebilirlik ve PDF/UA ön denetimidir; "
+                "tam ISO 14289-1 (PDF/UA) otomatik etiketleme ve sertifikasyon yerine geçmez."
+            ),
+        }
+    finally:
+        doc.close()
+
+
 def run_preflight(source: str, password: str | None = None) -> dict:
     """Inspect fonts, image DPI, page box consistency, annotations, and PDF/A readiness."""
     doc = _document(source, password)
@@ -327,6 +468,7 @@ def run_preflight(source: str, password: str | None = None) -> dict:
             "mixed_page_sizes": len(page_sizes) > 1,
             "pdfa_ready": not (unembedded_fonts or doc.is_encrypted or annotation_count or widget_count),
             "issues": issues,
+            "accessibility": inspect_accessibility(source, password=password),
         }
     finally:
         doc.close()

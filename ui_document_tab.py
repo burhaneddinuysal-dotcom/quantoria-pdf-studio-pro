@@ -2,21 +2,24 @@
 from __future__ import annotations
 
 from pathlib import Path
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import sys
+import threading
 import time
 
 import fitz
 import pypdfium2 as pdfium
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen
+from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMenu, QPushButton, QSplitter, QTabWidget, QToolButton, QTreeWidget,
-    QTreeWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QToolButton,
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from annotation_manager import _ANNOT_LABELS
+from annotation_manager import (
+    REVIEW_STATE_LABELS, REVIEW_STATES, _ANNOT_LABELS, format_pdf_timestamp, list_annotations,
+)
 from pdf_core import selected_word_range, selected_word_range_multipage, words_on_page
 from pdf_rendering import render_page_pixmap as _pixmap_from_page
 from pdf_scroll_area import PdfScrollArea
@@ -24,7 +27,179 @@ from selection_gestures import select_line_at, select_paragraph_at, select_word_
 from studio_preferences import Preferences
 from translation_popover import TranslationPopover
 from ui_languages import tr
-from ui_theme import command_icon
+from ui_theme import DARK_STYLE, STYLE, command_icon
+
+
+class StickyNoteDialog(QDialog):
+    """Interactive viewer/editor popup with replies, review status, and revision history."""
+
+    def __init__(self, annot: dict, *, dark_mode: bool = False, parent=None):
+        super().__init__(parent)
+        self.annot = dict(annot or {})
+        self._initial_content = str(self.annot.get("content") or "").strip()
+        self._initial_status = str(self.annot.get("review_status") or "None")
+        if self._initial_status not in REVIEW_STATES:
+            self._initial_status = "None"
+        self.action_taken: str | None = None
+        type_label = str(self.annot.get("type_label") or tr("Yapışkan Not"))
+        page_no = int(self.annot.get("page", 0)) + 1
+        self.setWindowTitle(f"{tr(type_label)} — {tr('Sayfa')} {page_no}")
+        self.setStyleSheet(DARK_STYLE if dark_mode else STYLE)
+        self.resize(500, 440)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        meta_parts = [f"{tr('Sayfa')} {page_no}", tr(type_label)]
+        author = str(self.annot.get("author") or "").strip()
+        if author:
+            meta_parts.append(f"{tr('Yazar')}: {author}")
+        ts_str = format_pdf_timestamp(self.annot.get("modified") or self.annot.get("created") or "")
+        if ts_str:
+            meta_parts.append(ts_str)
+        if self._initial_status != "None":
+            meta_parts.append(tr(REVIEW_STATE_LABELS.get(self._initial_status, self._initial_status)))
+        meta_lbl = QLabel(" • ".join(meta_parts))
+        meta_lbl.setObjectName("section")
+        meta_lbl.setWordWrap(True)
+        lay.addWidget(meta_lbl)
+
+        status_row = QHBoxLayout()
+        status_row.addWidget(QLabel(tr("İnceleme Durumu") + ":"))
+        self.status_combo = QComboBox()
+        for code in REVIEW_STATES:
+            self.status_combo.addItem(tr(REVIEW_STATE_LABELS[code]), code)
+        st_idx = self.status_combo.findData(self._initial_status)
+        self.status_combo.setCurrentIndex(max(0, st_idx))
+        self.status_combo.currentIndexChanged.connect(self._sync_status_state)
+        status_row.addWidget(self.status_combo, 1)
+        self.status_btn = QPushButton(tr("Durumu Kaydet"))
+        self.status_btn.setObjectName("secondary")
+        self.status_btn.setEnabled(False)
+        self.status_btn.clicked.connect(self._on_status)
+        status_row.addWidget(self.status_btn)
+        lay.addLayout(status_row)
+
+        self.editor = QPlainTextEdit()
+        self.editor.setPlaceholderText(tr("Not içeriği"))
+        self.editor.setPlainText(self._initial_content)
+        self.editor.textChanged.connect(self._sync_save_state)
+        lay.addWidget(self.editor, 1)
+
+        replies = list(self.annot.get("replies") or [])
+        self.replies_view = QPlainTextEdit()
+        self.replies_view.setReadOnly(True)
+        self.replies_view.setMaximumHeight(110)
+        if replies:
+            rep_lines = []
+            for rep in replies:
+                r_who = str(rep.get("author") or "Kullanıcı").strip()
+                r_ts = format_pdf_timestamp(rep.get("modified") or rep.get("created") or "")
+                r_head = f"{r_who} ({r_ts})" if r_ts else r_who
+                rep_lines.append(f"• {r_head}: {rep.get('content', '')}")
+            self.replies_view.setPlainText("\n".join(rep_lines))
+            lay.addWidget(QLabel(f"{tr('Yanıtlar')} ({len(replies)})"))
+            lay.addWidget(self.replies_view)
+        else:
+            self.replies_view.hide()
+
+        reply_row = QHBoxLayout()
+        self.reply_edit = QLineEdit()
+        self.reply_edit.setPlaceholderText(tr("Yanıt yazın…"))
+        self.reply_edit.textChanged.connect(self._sync_reply_state)
+        reply_row.addWidget(self.reply_edit, 1)
+        self.reply_btn = QPushButton(tr("Yanıt Ekle"))
+        self.reply_btn.setObjectName("secondary")
+        self.reply_btn.setEnabled(False)
+        self.reply_btn.clicked.connect(self._on_reply)
+        reply_row.addWidget(self.reply_btn)
+        lay.addLayout(reply_row)
+
+        history = list(self.annot.get("history") or [])
+        has_rich_hist = len(history) > 1 or any(
+            h.get("action") in {"edit", "status", "conflict", "reply"} for h in history
+        )
+        self.history_view = QPlainTextEdit()
+        self.history_view.setReadOnly(True)
+        self.history_view.setMaximumHeight(95)
+        if has_rich_hist:
+            h_lines = []
+            for ev in history:
+                act = str(ev.get("action") or "")
+                e_ts = format_pdf_timestamp(ev.get("ts") or "")
+                e_who = str(ev.get("author") or "").strip()
+                prefix = " • ".join(p for p in (e_ts, e_who) if p)
+                if act == "create":
+                    desc = f"{tr('Not içeriği')}: {ev.get('content', '')}"
+                elif act == "edit":
+                    desc = f"{ev.get('previous_content', '')} -> {ev.get('new_content', '')}"
+                elif act == "status":
+                    st_lbl = tr(ev.get("status_label") or ev.get("status") or "")
+                    desc = f"{tr('İnceleme Durumu')}: {st_lbl}"
+                elif act == "reply":
+                    desc = f"{tr('Yanıtlar')}: {ev.get('content', '')}"
+                elif act == "conflict":
+                    desc = f"[{tr('Çatışma Algılandı')}] {ev.get('incoming_content', '')}"
+                else:
+                    desc = str(ev.get("content") or act)
+                h_lines.append(f"[{prefix}] {desc}" if prefix else desc)
+            self.history_view.setPlainText("\n".join(h_lines))
+            lay.addWidget(QLabel(tr("Sürüm / Düzenleme Geçmişi")))
+            lay.addWidget(self.history_view)
+        else:
+            self.history_view.hide()
+
+        btns = QHBoxLayout()
+        self.delete_btn = QPushButton(tr("Sil"))
+        self.delete_btn.setObjectName("secondary")
+        self.delete_btn.clicked.connect(self._on_delete)
+        btns.addWidget(self.delete_btn)
+        btns.addStretch(1)
+        self.save_btn = QPushButton(tr("Kaydet"))
+        self.save_btn.setEnabled(False)
+        self.save_btn.clicked.connect(self._on_save)
+        btns.addWidget(self.save_btn)
+        self.close_btn = QPushButton(tr("Kapat"))
+        self.close_btn.setObjectName("secondary")
+        self.close_btn.clicked.connect(self.reject)
+        btns.addWidget(self.close_btn)
+        lay.addLayout(btns)
+
+    def _sync_save_state(self):
+        changed = self.editor.toPlainText().strip() != self._initial_content
+        self.save_btn.setEnabled(changed and bool(self.editor.toPlainText().strip()))
+
+    def _sync_status_state(self):
+        self.status_btn.setEnabled(self.status_combo.currentData() != self._initial_status)
+
+    def _sync_reply_state(self):
+        self.reply_btn.setEnabled(bool(self.reply_edit.text().strip()))
+
+    def _on_save(self):
+        self.action_taken = "save"
+        self.accept()
+
+    def _on_status(self):
+        self.action_taken = "status"
+        self.accept()
+
+    def _on_reply(self):
+        self.action_taken = "reply"
+        self.accept()
+
+    def _on_delete(self):
+        self.action_taken = "delete"
+        self.accept()
+
+    def updated_text(self) -> str:
+        return self.editor.toPlainText().strip()
+
+    def reply_text(self) -> str:
+        return self.reply_edit.text().strip()
+
+    def selected_status(self) -> str:
+        return str(self.status_combo.currentData() or "None")
 
 
 class FloatingSelectionBar(QFrame):
@@ -58,6 +233,36 @@ class FloatingSelectionBar(QFrame):
         self.hide()
 
 
+_PLACEHOLDER_THUMB_ICON: QIcon | None = None
+
+
+def _thumb_placeholder_icon() -> QIcon:
+    """Return a cached lightweight 90x124 page placeholder so list layout stays stable."""
+    global _PLACEHOLDER_THUMB_ICON
+    if _PLACEHOLDER_THUMB_ICON is None or _PLACEHOLDER_THUMB_ICON.isNull():
+        pm = QPixmap(90, 124)
+        pm.fill(QColor("#f8fafc"))
+        painter = QPainter(pm)
+        painter.setPen(QPen(QColor("#cbd5e1"), 1))
+        painter.drawRect(0, 0, 89, 123)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#e2e8f0"))
+        for y in (20, 34, 48, 62, 76):
+            painter.drawRect(14, y, 62 if y < 76 else 40, 6)
+        painter.end()
+        _PLACEHOLDER_THUMB_ICON = QIcon(pm)
+    return _PLACEHOLDER_THUMB_ICON
+
+
+def selection_palette(appearance: str) -> tuple[QColor, QColor]:
+    """Return high-contrast (fill, border) colors adapted to the PDF paper mode."""
+    if appearance == "night":
+        return QColor(56, 189, 248, 128), QColor(125, 211, 252, 230)
+    if appearance == "sepia":
+        return QColor(29, 78, 216, 118), QColor(30, 64, 175, 220)
+    return QColor(37, 99, 235, 118), QColor(29, 78, 216, 210)
+
+
 class ClickablePage(QLabel):
     """Text selection, link navigation, and hand panning drawn above the PDF raster."""
     double_clicked = Signal(int, float, float)
@@ -69,17 +274,19 @@ class ClickablePage(QLabel):
     pasted = Signal(int, float, float)
     context_action = Signal(str, int, float, float)
     link_clicked = Signal(dict)
+    annot_clicked = Signal(dict)
     link_hovered = Signal(str)
     pan_requested = Signal(int, int)
     drag_started = Signal(int, float, float, bool)
     drag_moved = Signal(int, object)
     drag_finished = Signal(int, object)
 
-    def __init__(self, page_index, words_provider, links_provider=None):
+    def __init__(self, page_index, words_provider, links_provider=None, annotations_provider=None):
         super().__init__()
         self.page_index = page_index
         self.words_provider = words_provider
         self.links_provider = links_provider
+        self.annotations_provider = annotations_provider
         self.zoom = 1.0
         self.interaction_mode = "select"
         self.start = None
@@ -93,9 +300,14 @@ class ClickablePage(QLabel):
         self._double_point = None
         self._pan_last = None
         self._hovered_link_hint = ""
+        self._hovered_annot_xref = None
+        self.active_annot_rect = None
         self.search_rects = []
         self.current_search_rect = None
         self.speech_rects = []
+        self.redaction_marks = []
+        self.redaction_preview_mode = False
+        self.appearance = "normal"
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setCursor(Qt.CursorShape.IBeamCursor)
         self.setMouseTracking(True)
@@ -132,6 +344,30 @@ class ClickablePage(QLabel):
             if x0 <= px <= x1 and y0 <= py <= y1:
                 return link
         return None
+
+    def _annot_at(self, point, pad: float = 4.0):
+        if not self.annotations_provider:
+            return None
+        try:
+            annots = self.annotations_provider(self.page_index) or ()
+        except Exception:
+            return None
+        px, py = point
+        matches = []
+        for ann in annots:
+            rect = ann.get("rect")
+            if not rect or len(rect) != 4:
+                continue
+            x0, y0, x1, y1 = float(rect[0]) - pad, float(rect[1]) - pad, float(rect[2]) + pad, float(rect[3]) + pad
+            if x0 <= px <= x1 and y0 <= py <= y1:
+                matches.append(ann)
+        if not matches:
+            return None
+        # Prioritize sticky notes (/Text) over wider highlight/markup boxes
+        for ann in matches:
+            if int(ann.get("type_id", -1)) == fitz.PDF_ANNOT_TEXT:
+                return ann
+        return matches[0]
 
     def _select(self):
         if self.start is None or self.end is None:
@@ -212,19 +448,39 @@ class ClickablePage(QLabel):
                 self._select()
                 event.accept()
                 return
-        elif self.interaction_mode == "select" and self.links_provider is not None:
-            link = self._link_at(self._pdf_point(event.position()))
-            if link:
+        elif self.interaction_mode == "select" and (self.annotations_provider is not None or self.links_provider is not None):
+            pt = self._pdf_point(event.position())
+            annot = self._annot_at(pt)
+            if annot:
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
-                hint = str(link.get("uri") or (f"Sayfa {int(link['page']) + 1}" if link.get("page") is not None else "Bağlantı"))
-                if hint != self._hovered_link_hint:
-                    self._hovered_link_hint = hint
-                    self.link_hovered.emit(hint)
+                xref = annot.get("xref")
+                author = str(annot.get("author") or "").strip()
+                content = str(annot.get("content") or "").strip()
+                label = tr(str(annot.get("type_label") or "Yapışkan Not"))
+                head = f"{label}" + (f" ({author})" if author else "")
+                tip = f"{head}\n{content[:180]}" if content else head
+                if xref != self._hovered_annot_xref:
+                    self._hovered_annot_xref = xref
+                    self.setToolTip(tip)
+                if tip != self._hovered_link_hint:
+                    self._hovered_link_hint = head
+                    self.link_hovered.emit(head + (f": {content[:80]}" if content else ""))
             else:
-                self.setCursor(Qt.CursorShape.IBeamCursor)
-                if self._hovered_link_hint:
-                    self._hovered_link_hint = ""
-                    self.link_hovered.emit("")
+                if self._hovered_annot_xref is not None:
+                    self._hovered_annot_xref = None
+                    self.setToolTip("")
+                link = self._link_at(pt)
+                if link:
+                    self.setCursor(Qt.CursorShape.PointingHandCursor)
+                    hint = str(link.get("uri") or (f"Sayfa {int(link['page']) + 1}" if link.get("page") is not None else "Bağlantı"))
+                    if hint != self._hovered_link_hint:
+                        self._hovered_link_hint = hint
+                        self.link_hovered.emit(hint)
+                else:
+                    self.setCursor(Qt.CursorShape.IBeamCursor)
+                    if self._hovered_link_hint:
+                        self._hovered_link_hint = ""
+                        self.link_hovered.emit("")
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
@@ -244,9 +500,13 @@ class ClickablePage(QLabel):
                     was_click = (abs(self.start[0] - self.end[0]) + abs(self.start[1] - self.end[1])) < 3 / self.zoom
                     self._select()
                     if was_click:
-                        link = self._link_at(self.end)
-                        if link:
-                            self.link_clicked.emit(link)
+                        annot = self._annot_at(self.end)
+                        if annot:
+                            self.annot_clicked.emit(annot)
+                        else:
+                            link = self._link_at(self.end)
+                            if link:
+                                self.link_clicked.emit(link)
                     else:
                         self.selection_finished.emit(self.page_index)
                 elif self._fixed_rects:
@@ -281,14 +541,41 @@ class ClickablePage(QLabel):
         if not rects and not self._managed_selection and self.start is not None and self.end is not None and abs(self.start[0] - self.end[0]) + abs(self.start[1] - self.end[1]) >= 3 / self.zoom:
             _, rects, _ = selected_word_range(self.words_provider(self.page_index), self.start, self.end)
         if rects:
-            painter.setBrush(QColor(50, 120, 255, 90))
+            sel_fill, sel_border = selection_palette(self.appearance)
+            painter.setBrush(sel_fill)
+            painter.setPen(QPen(sel_border, 1.0))
             for x0, y0, x1, y1 in rects:
                 painter.drawRect(int(x0 * self.zoom), int(y0 * self.zoom), max(1, int((x1 - x0) * self.zoom)), max(1, int((y1 - y0) * self.zoom)))
+            painter.setPen(Qt.PenStyle.NoPen)
         if self.speech_rects:
             painter.setBrush(QColor(16, 185, 129, 85))
             painter.setPen(QPen(QColor(5, 150, 105, 190), 1.5))
             for x0, y0, x1, y1 in self.speech_rects:
                 painter.drawRect(int(x0 * self.zoom) - 2, int(y0 * self.zoom) - 1, max(1, int((x1 - x0) * self.zoom)) + 4, max(1, int((y1 - y0) * self.zoom)) + 2)
+        if self.redaction_marks:
+            if self.redaction_preview_mode:
+                painter.setBrush(QColor(15, 23, 42, 248))
+                painter.setPen(QPen(QColor(220, 38, 38, 220), 1.0))
+            else:
+                painter.setBrush(QColor(220, 38, 38, 55))
+                painter.setPen(QPen(QColor(220, 38, 38, 220), 1.5, Qt.PenStyle.DashLine))
+            for x0, y0, x1, y1 in self.redaction_marks:
+                painter.drawRect(
+                    int(x0 * self.zoom),
+                    int(y0 * self.zoom),
+                    max(1, int((x1 - x0) * self.zoom)),
+                    max(1, int((y1 - y0) * self.zoom)),
+                )
+        if self.active_annot_rect is not None:
+            x0, y0, x1, y1 = self.active_annot_rect
+            painter.setBrush(QColor(251, 191, 36, 55))
+            painter.setPen(QPen(QColor(217, 119, 6, 235), 2.5))
+            painter.drawRect(
+                int(x0 * self.zoom) - 3,
+                int(y0 * self.zoom) - 3,
+                max(6, int((x1 - x0) * self.zoom)) + 6,
+                max(6, int((y1 - y0) * self.zoom)) + 6,
+            )
         painter.end()
 
     def _context_menu(self):
@@ -362,13 +649,19 @@ class DocumentTab(QWidget):
     bookmarks_edit_requested = Signal()
     thumb_action_requested = Signal(str, int, object)
     annotation_edit_requested = Signal(int, int, str)
+    annotation_update_requested = Signal(int, int, str)
     annotation_delete_requested = Signal(int, int)
+    annotation_reply_requested = Signal(int, int, str)
+    annotation_status_requested = Signal(int, int, str)
+    annotations_merge_requested = Signal()
     annotations_export_requested = Signal()
     attachment_add_requested = Signal()
     attachment_extract_requested = Signal(str)
     attachment_delete_requested = Signal(str)
     external_link_requested = Signal(str)
     link_hovered = Signal(str)
+    redaction_apply_requested = Signal()
+    redaction_marks_changed = Signal(int)
 
     def __init__(self, path: str, password: str | None = None, parent=None, preferences=None):
         super().__init__(parent)
@@ -385,10 +678,17 @@ class DocumentTab(QWidget):
         self.zoom = float(self.preferences.default_zoom) / 100 if self.preferences.default_zoom.isdigit() else 1.15
         self._words_cache = OrderedDict()
         self._links_cache = OrderedDict()
+        self._annotations_by_page: dict[int, list[dict]] = {}
+        self.opened_stat: tuple[int, int] | None = None
+        self.opened_digest: str = ""
+        self.refresh_opened_fingerprint()
         self.interaction_mode = "select"
         self.facing_mode = False
         self.selection = None
         self.selection_pages = {}
+        self._selection_is_full_page = False
+        self.pending_redactions = {}
+        self.redaction_preview_mode = False
         self._selection_anchor = None
         self._selection_end_page = None
         self._drag_active = False
@@ -403,6 +703,7 @@ class DocumentTab(QWidget):
 
         # 4-tab Quantoria Studio Sidebar
         self.sidebar = QTabWidget()
+        self.sidebar.setAccessibleName(tr("Belge yan paneli"))
         self.sidebar.setMinimumWidth(165)
         self.sidebar.setMaximumWidth(285)
         self.sidebar.setIconSize(QSize(15, 15))
@@ -424,7 +725,25 @@ class DocumentTab(QWidget):
         pages_btns.addWidget(self.thumbs_save_btn)
         pages_l.addLayout(pages_btns)
 
+        self.thumb_status_label = QLabel("")
+        self.thumb_status_label.setObjectName("navMuted")
+        self.thumb_status_label.setStyleSheet("font-size: 11px; color: #64748b; padding: 1px 2px;")
+        self.thumb_status_label.hide()
+        pages_l.addWidget(self.thumb_status_label)
+
+        self._thumbs_loaded: set[int] = set()
+        self._thumb_lock = threading.Lock()
+        self._thumb_stop = threading.Event()
+        self._thumb_priority: deque[int] = deque()
+        self._thumb_ready_queue: deque[tuple[int, QImage]] = deque()
+        self._thumb_thread: threading.Thread | None = None
+        self._thumb_worker_done = False
+        self._thumb_drain_timer = QTimer(self)
+        self._thumb_drain_timer.setInterval(16)
+        self._thumb_drain_timer.timeout.connect(self._drain_ready_thumbs)
+
         self.thumbs = QListWidget()
+        self.thumbs.setAccessibleName(tr("Sayfa küçük resimleri"))
         self.thumbs.setIconSize(QSize(90, 124))
         self.thumbs.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.thumbs.setDefaultDropAction(Qt.DropAction.MoveAction)
@@ -433,6 +752,7 @@ class DocumentTab(QWidget):
         self.thumbs.customContextMenuRequested.connect(self._on_thumb_context_menu)
         self.thumbs.model().rowsMoved.connect(self._on_thumbs_reordered)
         self.thumbs.currentRowChanged.connect(self.goto_row)
+        self.thumbs.verticalScrollBar().valueChanged.connect(self._prioritize_visible_thumbs)
         pages_l.addWidget(self.thumbs, 1)
         self.sidebar.addTab(pages_w, command_icon("pages"), "Sayfalar")
 
@@ -446,6 +766,7 @@ class DocumentTab(QWidget):
         bm_btn.clicked.connect(self.bookmarks_edit_requested.emit)
         bm_l.addWidget(bm_btn)
         self.bookmarks_tree = QTreeWidget()
+        self.bookmarks_tree.setAccessibleName(tr("Yer İmleri"))
         self.bookmarks_tree.setHeaderHidden(True)
         self.bookmarks_tree.itemClicked.connect(self._on_bookmark_clicked)
         bm_l.addWidget(self.bookmarks_tree, 1)
@@ -466,14 +787,22 @@ class DocumentTab(QWidget):
         cm_exp = QPushButton("Dışa Aktar")
         cm_exp.setObjectName("secondary")
         cm_exp.clicked.connect(self.annotations_export_requested.emit)
+        cm_merge = QPushButton(tr("Birleştir…"))
+        cm_merge.setObjectName("secondary")
+        cm_merge.clicked.connect(self.annotations_merge_requested.emit)
         cm_btns.addWidget(cm_edit)
         cm_btns.addWidget(cm_del)
+        cm_btns.addWidget(cm_merge)
         cm_btns.addWidget(cm_exp)
         cm_l.addLayout(cm_btns)
         self.comments_list = QListWidget()
+        self.comments_list.setAccessibleName(tr("Yorumlar ve notlar"))
         self.comments_list.setProperty("interfaceUserItems", True)
         self.comments_list.setWordWrap(True)
         self.comments_list.itemClicked.connect(self._on_comment_clicked)
+        self.comments_list.itemDoubleClicked.connect(self._on_comment_double_clicked)
+        self.comments_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.comments_list.customContextMenuRequested.connect(self._on_comment_context_menu)
         cm_l.addWidget(self.comments_list, 1)
         self.sidebar.addTab(cm_w, command_icon("note"), "Yorumlar")
 
@@ -497,12 +826,14 @@ class DocumentTab(QWidget):
         at_btns.addWidget(at_del)
         at_l.addLayout(at_btns)
         self.attachments_list = QListWidget()
+        self.attachments_list.setAccessibleName(tr("Ekler"))
         self.attachments_list.setProperty("interfaceUserItems", True)
         self.attachments_list.setWordWrap(True)
         at_l.addWidget(self.attachments_list, 1)
         self.sidebar.addTab(at_w, command_icon("paperclip"), "Ekler")
 
         self.scroll = PdfScrollArea()
+        self.scroll.setAccessibleName(tr("PDF belge görünümü"))
         self.scroll.zoom_requested.connect(self._wheel_zoom)
         self.scroll.setWidgetResizable(True)
         self.scroll.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
@@ -530,18 +861,89 @@ class DocumentTab(QWidget):
         self._drag_scroll_timer.setInterval(30)
         self._drag_scroll_timer.timeout.connect(self._on_drag_auto_scroll)
 
+        self.form_capabilities = None
+        self.form_limit_bar = QFrame()
+        self.form_limit_bar.setObjectName("formLimitBar")
+        self.form_limit_bar.setStyleSheet(
+            "QFrame#formLimitBar { background: #fffbeb; border-bottom: 1px solid #fcd34d; }"
+            "QFrame#formLimitBar QLabel { color: #92400e; font-weight: 500; }"
+        )
+        flb_lay = QHBoxLayout(self.form_limit_bar)
+        flb_lay.setContentsMargins(12, 6, 12, 6)
+        flb_lay.setSpacing(8)
+        self.form_limit_bar_label = QLabel()
+        self.form_limit_bar_label.setWordWrap(True)
+        flb_lay.addWidget(self.form_limit_bar_label, 1)
+        flb_close = QPushButton(tr("Kapat"))
+        flb_close.setObjectName("secondary")
+        flb_close.clicked.connect(self.form_limit_bar.hide)
+        flb_lay.addWidget(flb_close)
+        self.form_limit_bar.hide()
+
+        self.redaction_bar = QFrame()
+        self.redaction_bar.setObjectName("redactionStagingBar")
+        self.redaction_bar.setStyleSheet(
+            "QFrame#redactionStagingBar { background: #fef2f2; border-bottom: 1px solid #fecaca; }"
+            "QFrame#redactionStagingBar QLabel { color: #991b1b; font-weight: 600; }"
+        )
+        rb_lay = QHBoxLayout(self.redaction_bar)
+        rb_lay.setContentsMargins(12, 6, 12, 6)
+        rb_lay.setSpacing(8)
+        self.redaction_bar_label = QLabel()
+        rb_lay.addWidget(self.redaction_bar_label, 1)
+        self.redaction_preview_btn = QPushButton(tr("Önizle"))
+        self.redaction_preview_btn.setObjectName("secondary")
+        self.redaction_preview_btn.setCheckable(True)
+        self.redaction_preview_btn.toggled.connect(self.set_redaction_preview)
+        rb_lay.addWidget(self.redaction_preview_btn)
+        self.redaction_apply_btn = QPushButton(tr("Uygula…"))
+        self.redaction_apply_btn.clicked.connect(self.redaction_apply_requested.emit)
+        rb_lay.addWidget(self.redaction_apply_btn)
+        self.redaction_clear_btn = QPushButton(tr("Temizle"))
+        self.redaction_clear_btn.setObjectName("secondary")
+        self.redaction_clear_btn.clicked.connect(lambda: self.clear_redaction_marks())
+        rb_lay.addWidget(self.redaction_clear_btn)
+        self.redaction_bar.hide()
+
         self.splitter = QSplitter()
         self.splitter.addWidget(self.sidebar)
         self.splitter.addWidget(self.scroll)
         self.splitter.setStretchFactor(1, 1)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.splitter)
+        lay.setSpacing(0)
+        lay.addWidget(self.form_limit_bar)
+        lay.addWidget(self.redaction_bar)
+        lay.addWidget(self.splitter, 1)
 
         self._make_thumbs()
         self._create_pages()
         self.refresh_sidebar_panels()
+        self._check_complex_form_limits()
         QTimer.singleShot(0, self._render_visible)
+
+    def _check_complex_form_limits(self):
+        try:
+            from advanced_pdf_tools import inspect_form_capabilities
+            caps = inspect_form_capabilities(self.path, self.password)
+            self.form_capabilities = caps
+            unsupported = caps.get("unsupported_features") or []
+            if not unsupported:
+                self.form_limit_bar.hide()
+                return
+            parts = []
+            if "xfa_dynamic" in unsupported:
+                parts.append(tr("Dinamik XFA formu algılandı (desteklenmiyor)"))
+            elif "xfa_hybrid" in unsupported:
+                parts.append(tr("Karma XFA katmanı (XFA XML güncellenmez)"))
+            if "calculated_fields" in unsupported:
+                parts.append(tr("Otomatik hesaplamalı form alanları (çalıştırılmaz)"))
+            if "form_javascript" in unsupported or "document_javascript" in unsupported:
+                parts.append(tr("PDF içi JavaScript betiği (çalıştırılmaz)"))
+            self.form_limit_bar_label.setText(tr("Uyarı") + ": " + " • ".join(parts))
+            self.form_limit_bar.show()
+        except Exception:
+            pass
 
     def _on_bookmark_clicked(self, item: QTreeWidgetItem, _col: int):
         page_num = item.data(0, Qt.ItemDataRole.UserRole)
@@ -551,7 +953,163 @@ class DocumentTab(QWidget):
     def _on_comment_clicked(self, item: QListWidgetItem):
         data = item.data(Qt.ItemDataRole.UserRole)
         if isinstance(data, dict) and "page" in data:
-            self.goto(int(data["page"]))
+            self._highlight_annotation(data)
+
+    def _on_comment_double_clicked(self, item: QListWidgetItem):
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(data, dict) and "page" in data:
+            self._open_annotation_popup(data)
+
+    def _on_comment_context_menu(self, pos):
+        item = self.comments_list.itemAt(pos)
+        if item is None:
+            return
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(data, dict) or "xref" not in data:
+            return
+        self.comments_list.setCurrentItem(item)
+        menu = QMenu(self)
+        act_open = menu.addAction(command_icon("note"), tr("Aç / Görüntüle…"))
+        act_reply = menu.addAction(command_icon("note"), tr("Yanıtla…"))
+        act_edit = menu.addAction(command_icon("edit"), tr("Düzenle…"))
+        status_menu = menu.addMenu(tr("İnceleme Durumu"))
+        status_actions = {}
+        cur_status = str(data.get("review_status") or "None")
+        for code in REVIEW_STATES:
+            sa = status_menu.addAction(tr(REVIEW_STATE_LABELS[code]))
+            sa.setCheckable(True)
+            sa.setChecked(code == cur_status)
+            status_actions[sa] = code
+        menu.addSeparator()
+        act_del = menu.addAction(command_icon("delete"), tr("Sil"))
+        chosen = menu.exec(self.comments_list.viewport().mapToGlobal(pos))
+        if chosen is act_open:
+            self._open_annotation_popup(data)
+        elif chosen is act_reply:
+            self.annotation_reply_requested.emit(int(data["page"]), int(data["xref"]), "")
+        elif chosen is act_edit:
+            self.annotation_edit_requested.emit(int(data["page"]), int(data["xref"]), str(data.get("content", "")))
+        elif chosen in status_actions:
+            self.annotation_status_requested.emit(int(data["page"]), int(data["xref"]), status_actions[chosen])
+        elif chosen is act_del:
+            self.annotation_delete_requested.emit(int(data["page"]), int(data["xref"]))
+
+    def page_annotations(self, index: int) -> list[dict]:
+        return list(self._annotations_by_page.get(int(index), ()))
+
+    def jump_to_quote(self, page_index: int, quote: str = "") -> bool:
+        """Navigate to `page_index` and highlight the quoted snippet on the PDF canvas if found."""
+        if not (0 <= int(page_index) < len(self.page_labels)):
+            return False
+        p_idx = int(page_index)
+        self.goto(p_idx)
+        clean = " ".join(str(quote or "").strip("“”\"' ").split())
+        if not clean:
+            return False
+        words = clean.split()
+        candidates = []
+        for cand in (clean[:90], " ".join(words[:7]), " ".join(words[:4])):
+            cand = cand.strip()
+            if len(cand) >= 8 and cand not in candidates:
+                candidates.append(cand)
+        hit_rect: tuple[float, float, float, float] | None = None
+        try:
+            with fitz.open(self.path) as doc:
+                if doc.needs_pass and not doc.authenticate(self.password or ""):
+                    return False
+                page = doc[p_idx]
+                for cand in candidates:
+                    hits = page.search_for(cand)
+                    if not hits:
+                        continue
+                    union_r = fitz.Rect(hits[0])
+                    for hr in hits[1:]:
+                        if hr.y0 <= union_r.y1 + 18.0 and hr.y1 >= union_r.y0 - 4.0:
+                            union_r |= hr
+                    hit_rect = (float(union_r.x0), float(union_r.y0), float(union_r.x1), float(union_r.y1))
+                    break
+        except Exception:
+            hit_rect = None
+        if hit_rect is None:
+            return False
+        self._highlight_annotation({"page": p_idx, "rect": hit_rect})
+        return True
+
+    def _highlight_annotation(self, annot: dict):
+        page_idx = int(annot.get("page", 0))
+        rect = annot.get("rect")
+        for i, label in enumerate(self.page_labels):
+            target = tuple(rect) if (i == page_idx and rect and len(rect) == 4) else None
+            if label.active_annot_rect != target:
+                label.active_annot_rect = target
+                label.update()
+        if 0 <= page_idx < len(self.page_labels):
+            self.goto(page_idx)
+            if rect and len(rect) == 4:
+                lbl = self.page_labels[page_idx]
+                y_top = lbl.y() + int(float(rect[1]) * self.zoom)
+                vbar = self.scroll.verticalScrollBar()
+                vp_h = self.scroll.viewport().height()
+                if y_top < vbar.value() + 24 or y_top > vbar.value() + vp_h - 48:
+                    vbar.setValue(max(0, y_top - 90))
+                    self._schedule_visible()
+
+    def _open_annotation_popup(self, annot: dict):
+        if not isinstance(annot, dict) or "xref" not in annot:
+            return
+        self._highlight_annotation(annot)
+        xref = int(annot["xref"])
+        for row in range(self.comments_list.count()):
+            it = self.comments_list.item(row)
+            data = it.data(Qt.ItemDataRole.UserRole)
+            if isinstance(data, dict) and int(data.get("xref", -1)) == xref:
+                self.comments_list.setCurrentRow(row)
+                break
+        dlg = StickyNoteDialog(
+            annot,
+            dark_mode=bool(getattr(self.owner, "dark_mode", False)),
+            parent=self,
+        )
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                if dlg.action_taken == "save":
+                    self.annotation_update_requested.emit(int(annot["page"]), xref, dlg.updated_text())
+                elif dlg.action_taken == "reply":
+                    self.annotation_reply_requested.emit(int(annot["page"]), xref, dlg.reply_text())
+                elif dlg.action_taken == "status":
+                    self.annotation_status_requested.emit(int(annot["page"]), xref, dlg.selected_status())
+                elif dlg.action_taken == "delete":
+                    self.annotation_delete_requested.emit(int(annot["page"]), xref)
+        finally:
+            dlg.deleteLater()
+
+    def refresh_opened_fingerprint(self):
+        """Record current disk stat and SHA-256 digest to detect concurrent external edits."""
+        try:
+            p = Path(self.path)
+            st = p.stat()
+            self.opened_stat = (int(st.st_size), int(st.st_mtime_ns))
+            from production_recovery import digest
+            self.opened_digest = digest(p)
+        except OSError:
+            self.opened_stat = None
+            self.opened_digest = ""
+
+    def has_external_modification(self) -> bool:
+        """Return True if the file on disk changed after this tab was opened."""
+        if not self.opened_digest:
+            return False
+        try:
+            p = Path(self.path)
+            if not p.is_file():
+                return True
+            st = p.stat()
+            if self.opened_stat == (int(st.st_size), int(st.st_mtime_ns)):
+                return False
+            from production_recovery import digest
+            return digest(p) != self.opened_digest
+        except OSError:
+            return True
 
     def refresh_theme_icons(self):
         for idx, key in enumerate(("pages", "bookmark", "note", "paperclip")):
@@ -730,27 +1288,28 @@ class DocumentTab(QWidget):
                     empty.setDisabled(True)
                     self.bookmarks_tree.addTopLevelItem(empty)
 
-                # Comments / Annotations
-                annot_count = 0
-                for page_idx, page in enumerate(doc):
-                    for annot in page.annots() or ():
-                        annot_count += 1
-                        kind_id = int(annot.type[0]) if annot.type else -1
-                        kind_name = annot.type[1] if annot.type and len(annot.type) > 1 else "Açıklama"
-                        label = _ANNOT_LABELS.get(kind_id, kind_name)
-                        info = annot.info or {}
-                        author = str(info.get("title") or "").strip()
-                        content = str(info.get("content") or "").strip()
-                        head = f"S.{page_idx + 1} · {label}" + (f" ({author})" if author else "")
-                        snippet = content[:90] + ("…" if len(content) > 90 else "")
-                        it = QListWidgetItem(f"{head}\n{snippet}" if snippet else head)
-                        it.setData(Qt.ItemDataRole.UserRole, {
-                            "page": page_idx,
-                            "xref": int(annot.xref),
-                            "content": content,
-                        })
-                        self.comments_list.addItem(it)
-                if not annot_count:
+                # Comments / Annotations (threaded ISO 32000-1 /IRT replies & /State folded into roots)
+                self._annotations_by_page = {}
+                annot_items = list_annotations(self.path, password=self.password)
+                for entry in annot_items:
+                    page_idx = int(entry["page"])
+                    self._annotations_by_page.setdefault(page_idx, []).append(entry)
+                    label = entry["type_label"]
+                    author = entry["author"]
+                    content = entry["content"]
+                    badges = []
+                    if entry.get("review_status", "None") != "None":
+                        badges.append(f"[{tr(entry['review_status_label'])}]")
+                    rep_cnt = int(entry.get("reply_count", 0))
+                    if rep_cnt > 0:
+                        badges.append(f"({tr('Yanıtlar')}: {rep_cnt})")
+                    badge_str = (" " + " ".join(badges)) if badges else ""
+                    head = f"S.{page_idx + 1} · {label}" + (f" ({author})" if author else "") + badge_str
+                    snippet = content[:90] + ("…" if len(content) > 90 else "")
+                    it = QListWidgetItem(f"{head}\n{snippet}" if snippet else head)
+                    it.setData(Qt.ItemDataRole.UserRole, entry)
+                    self.comments_list.addItem(it)
+                if not annot_items:
                     empty_c = QListWidgetItem("Yorum veya açıklama yok")
                     empty_c.setFlags(Qt.ItemFlag.NoItemFlags)
                     self.comments_list.addItem(empty_c)
@@ -829,13 +1388,133 @@ class DocumentTab(QWidget):
         self.zoom_changed.emit(value)
 
     def _make_thumbs(self):
+        placeholder = _thumb_placeholder_icon()
+        total = len(self.pdf)
         self.thumbs.blockSignals(True)
-        for i in range(len(self.pdf)):
+        for i in range(total):
             item = QListWidgetItem(f'Sayfa {i + 1}')
             item.setData(Qt.ItemDataRole.UserRole, i)
+            item.setIcon(placeholder)
             self.thumbs.addItem(item)
         self.thumbs.blockSignals(False)
         self._sync_thumb_save_button()
+        if total > 0:
+            self.thumb_status_label.setText(f"{tr('Küçük resimler yükleniyor')}: 0/{total}")
+            self.thumb_status_label.show()
+            self._start_thumb_worker()
+
+    def _prioritize_thumbs(self, page_indices):
+        total = self.thumbs.count()
+        with self._thumb_lock:
+            for idx in reversed(list(page_indices)):
+                if isinstance(idx, int) and 0 <= idx < total and idx not in self._thumbs_loaded:
+                    self._thumb_priority.appendleft(idx)
+
+    def _prioritize_visible_thumbs(self, *_args):
+        vp = self.thumbs.viewport()
+        if vp is None:
+            return
+        top_idx = self.thumbs.indexAt(QPoint(8, 8))
+        bot_idx = self.thumbs.indexAt(QPoint(8, max(8, vp.height() - 8)))
+        if top_idx.isValid():
+            start_row = top_idx.row()
+            end_row = bot_idx.row() if bot_idx.isValid() else min(self.thumbs.count() - 1, start_row + 10)
+            pages = []
+            for row in range(max(0, start_row - 1), min(self.thumbs.count(), end_row + 2)):
+                it = self.thumbs.item(row)
+                if it is not None:
+                    pages.append(int(it.data(Qt.ItemDataRole.UserRole)))
+            if pages:
+                self._prioritize_thumbs(pages)
+        else:
+            self._prioritize_thumbs([self.index, self.index + 1, self.index - 1])
+
+    def _start_thumb_worker(self):
+        if self._thumb_thread is not None and self._thumb_thread.is_alive():
+            return
+        total = len(self.pdf)
+        self._thumb_stop.clear()
+        self._thumb_worker_done = False
+        self._prioritize_thumbs(range(min(12, total)))
+        self._thumb_thread = threading.Thread(
+            target=self._thumb_worker_loop,
+            args=(self.path, self.password, total),
+            daemon=True,
+            name="quantoria-thumb-worker",
+        )
+        self._thumb_thread.start()
+        self._thumb_drain_timer.start()
+
+    def _thumb_worker_loop(self, path: str, password: str | None, total: int):
+        doc = None
+        try:
+            doc = fitz.open(path)
+            if doc.needs_pass and not doc.authenticate(password or ""):
+                return
+            pending = set(range(min(total, len(doc))))
+            while pending and not self._thumb_stop.is_set():
+                with self._thumb_lock:
+                    if len(self._thumb_ready_queue) > 24:
+                        throttled = True
+                        next_idx = None
+                    else:
+                        throttled = False
+                        next_idx = None
+                        while self._thumb_priority:
+                            cand = self._thumb_priority.popleft()
+                            if cand in pending:
+                                next_idx = cand
+                                break
+                        if next_idx is None:
+                            next_idx = min(pending)
+                if throttled:
+                    self._thumb_stop.wait(0.01)
+                    continue
+                pending.discard(next_idx)
+                try:
+                    page = doc[next_idx]
+                    rect = page.rect
+                    scale = min(90.0 / max(1.0, rect.width), 124.0 / max(1.0, rect.height))
+                    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+                    qimg = QImage(
+                        pix.samples, pix.width, pix.height, pix.stride, QImage.Format.Format_RGB888
+                    ).copy()
+                    with self._thumb_lock:
+                        self._thumb_ready_queue.append((next_idx, qimg))
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        finally:
+            if doc is not None:
+                try:
+                    doc.close()
+                except Exception:
+                    pass
+            self._thumb_worker_done = True
+
+    def _drain_ready_thumbs(self):
+        if self._thumb_stop.is_set():
+            self._thumb_drain_timer.stop()
+            return
+        total = self.thumbs.count()
+        batch: list[tuple[int, QImage]] = []
+        with self._thumb_lock:
+            while self._thumb_ready_queue and len(batch) < 6:
+                batch.append(self._thumb_ready_queue.popleft())
+            queue_empty = not self._thumb_ready_queue
+        for idx, qimg in batch:
+            item = self.thumbs.item(self.row_for_page(idx))
+            if item is not None:
+                item.setIcon(QIcon(QPixmap.fromImage(qimg)))
+            self._thumbs_loaded.add(idx)
+        if batch:
+            self.thumb_status_label.setText(
+                f"{tr('Küçük resimler yükleniyor')}: {len(self._thumbs_loaded)}/{total}"
+            )
+        if len(self._thumbs_loaded) >= total or (self._thumb_worker_done and queue_empty):
+            self._thumb_drain_timer.stop()
+            self.thumb_status_label.hide()
 
     def _create_pages(self):
         for i in range(len(self.pdf)):
@@ -845,8 +1524,9 @@ class DocumentTab(QWidget):
             finally:
                 page.close()
             self.page_sizes.append((width, height))
-            label = ClickablePage(i, self.page_words, self.page_links)
+            label = ClickablePage(i, self.page_words, self.page_links, self.page_annotations)
             label.zoom = self.zoom
+            label.appearance = self.preferences.appearance
             label._managed_selection = True
             label._has_document_selection = lambda: bool(self.selection)
             label.set_interaction_mode(self.interaction_mode)
@@ -862,6 +1542,7 @@ class DocumentTab(QWidget):
             label.pasted.connect(self.paste_requested.emit)
             label.context_action.connect(self.context_requested.emit)
             label.pan_requested.connect(self._pan_by)
+            label.annot_clicked.connect(self._open_annotation_popup)
             label.link_clicked.connect(self._handle_link_click)
             label.link_hovered.connect(self.link_hovered.emit)
             label.setText(f'Sayfa {i + 1} yükleniyor…')
@@ -900,10 +1581,11 @@ class DocumentTab(QWidget):
             self._links_cache.popitem(last=False)
         return self._links_cache[index]
 
-    def _set_selection(self, page, text, payload):
+    def _set_selection(self, page, text, payload, *, full_page: bool = False):
         self.selection = (page, text, payload) if text and payload else None
         self.selection_pages = {page: payload} if text and payload else {}
         self._selection_end_page = page if text and payload else None
+        self._selection_is_full_page = bool(full_page and text and payload)
         if text and payload and payload[0] is not None:
             bx = payload[0]
             self._selection_anchor = (page, (bx[0], (bx[1] + bx[3]) / 2.0))
@@ -923,6 +1605,74 @@ class DocumentTab(QWidget):
             if changed:
                 label.update()
         self.text_selected.emit(page, text, payload)
+
+    def select_all_on_page(self, page_index: int | None = None) -> bool:
+        """Select every selectable word on the target page with visible high-contrast rects."""
+        if not self.page_labels:
+            return False
+        idx = self.index if page_index is None else int(page_index)
+        if not 0 <= idx < len(self.page_labels):
+            return False
+        words = self.page_words(idx)
+        if not words:
+            return False
+        rects = [(float(w[0]), float(w[1]), float(w[2]), float(w[3])) for w in words]
+        box = (
+            min(r[0] for r in rects),
+            min(r[1] for r in rects),
+            max(r[2] for r in rects),
+            max(r[3] for r in rects),
+        )
+        lines: list[list[str]] = []
+        last_line_key = None
+        for w in words:
+            token = str(w[4])
+            line_key = (w[5], w[6]) if len(w) >= 7 else None
+            if not lines or (line_key is not None and line_key != last_line_key):
+                lines.append([token])
+            else:
+                lines[-1].append(token)
+            last_line_key = line_key
+        text = "\n".join(" ".join(tokens) for tokens in lines)
+        label = self.page_labels[idx]
+        label._fixed_rects = list(rects)
+        label._external_rects = []
+        label.start = (box[0], box[1])
+        label.end = (box[2], box[3])
+        self._set_selection(idx, text, (box, rects), full_page=True)
+        label.update()
+        if self.scroll.viewport().isVisible():
+            self._show_floating_bar_for_page(idx)
+        return True
+
+    def clear_selection(self) -> bool:
+        """Clear any active text selection and remove all painted highlight rectangles."""
+        had_any = bool(
+            self.selection
+            or self.selection_pages
+            or any(lbl._fixed_rects or lbl._external_rects for lbl in self.page_labels)
+        )
+        if not had_any:
+            return False
+        self.selection = None
+        self.selection_pages = {}
+        self._selection_anchor = None
+        self._selection_end_page = None
+        self._selection_is_full_page = False
+        self.hide_floating_bar()
+        for label in self.page_labels:
+            label.start = label.end = None
+            label._fixed_rects = []
+            label._external_rects = []
+            label.update()
+        self.text_selected.emit(self.index, '', None)
+        return True
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.clear_selection():
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _global_pos_to_page_point(self, global_pos) -> tuple[int, tuple[float, float]] | None:
         if not self.page_labels:
@@ -963,6 +1713,7 @@ class DocumentTab(QWidget):
             self.page_words, start_page, start_pt, end_page, end_pt
         )
         self.selection_pages = per_page
+        self._selection_is_full_page = False
         for i, label in enumerate(self.page_labels):
             new_rects = per_page[i][1] if i in per_page else []
             if label._external_rects != new_rects or label._fixed_rects:
@@ -1001,6 +1752,7 @@ class DocumentTab(QWidget):
         self.selection = None
         self.selection_pages = {}
         self._selection_end_page = None
+        self._selection_is_full_page = False
         for i, label in enumerate(self.page_labels):
             changed = bool(label._external_rects or label._fixed_rects)
             label._external_rects = []
@@ -1099,6 +1851,10 @@ class DocumentTab(QWidget):
         if was_click:
             self.hide_floating_bar()
             if 0 <= origin_page < len(self.page_labels):
+                annot = self.page_labels[origin_page]._annot_at(target_pt)
+                if annot:
+                    self._open_annotation_popup(annot)
+                    return
                 link = self.page_labels[origin_page]._link_at(target_pt)
                 if link:
                     self._handle_link_click(link)
@@ -1189,15 +1945,8 @@ class DocumentTab(QWidget):
         return page_index
 
     def _selected_thumb(self, i):
-        item = self.thumbs.item(self.row_for_page(i))
-        if item and item.icon().isNull():
-            render_fn = getattr(sys.modules.get("main"), "_pixmap_from_page", _pixmap_from_page)
-            page = self.pdf[i]
-            try:
-                width, height = page.get_size()
-                item.setIcon(QIcon(render_fn(page, min(90 / width, 124 / height))))
-            finally:
-                page.close()
+        # Non-blocking: prioritize the active page and immediate neighbors in the background worker.
+        self._prioritize_thumbs([i, i + 1, i - 1])
 
     def goto_row(self, row):
         item = self.thumbs.item(row)
@@ -1236,23 +1985,37 @@ class DocumentTab(QWidget):
     def _render_visible(self):
         if not getattr(self.pdf, 'raw', None):
             return
+        if len(self.page_labels) > 1 and self.page_labels[1].y() < self.page_labels[0].y() + max(1, self.page_labels[0].height() // 2) and self.stack.layout() is not None:
+            self.stack.layout().activate()
         top = self.scroll.verticalScrollBar().value()
         bottom = top + self.scroll.viewport().height()
         visible = []
         current = self.index
-        for i, label in enumerate(self.page_labels):
-            y = label.y()
-            h = label.height()
-            if y <= top + 60 < y + h:
-                current = i
-            if y + h >= top - 400 and y <= bottom + 400:
-                visible.append(i)
+        # Before the scroll area expands stack height on first show, Qt overlaps every page
+        # into 0..480px. Avoid synchronously rasterizing the entire document in that transient state.
+        step = 2 if self.facing_mode else 1
+        unexpanded = (
+            len(self.page_labels) > step
+            and self.page_labels[step].y()
+            < self.page_labels[0].y() + max(1, self.page_labels[0].height() // 2)
+        )
+        if unexpanded:
+            visible = [i for i in range(self.index, min(len(self.page_labels), self.index + step))]
+        else:
+            for i, label in enumerate(self.page_labels):
+                y = label.y()
+                h = label.height()
+                if y <= top + 60 < y + h:
+                    current = i
+                if y + h >= top - 400 and y <= bottom + 400:
+                    visible.append(i)
         if current != self.index:
             self._sync_active(current)
         # Memory bound: unload offscreen pixmaps. Text placeholders retain page geometry.
         keep = set(visible)
         render_fn = getattr(sys.modules.get("main"), "_pixmap_from_page", _pixmap_from_page)
         for i, label in enumerate(self.page_labels):
+            label.appearance = self.preferences.appearance
             if i in keep:
                 pixel_ratio = label.devicePixelRatioF()
                 render_key = (round(self.zoom, 6), round(pixel_ratio, 4), self.preferences.render_quality, self.preferences.appearance)
@@ -1315,6 +2078,88 @@ class DocumentTab(QWidget):
                 label.speech_rects = []
                 label.update()
 
+    def pending_redaction_count(self) -> int:
+        return sum(len(items) for items in self.pending_redactions.values())
+
+    def pending_redaction_rects_map(self) -> dict[int, list[tuple[float, float, float, float]]]:
+        return {
+            int(p): [tuple(item["rect"]) for item in items]
+            for p, items in sorted(self.pending_redactions.items())
+            if items
+        }
+
+    def add_redaction_marks(
+        self,
+        page_rects_map: dict[int, list],
+        texts_map: dict[int, str] | None = None,
+    ) -> int:
+        added = 0
+        for p, rects in sorted(page_rects_map.items()):
+            idx = int(p)
+            if not 0 <= idx < len(self.page_labels):
+                continue
+            bucket = self.pending_redactions.setdefault(idx, [])
+            existing = {tuple(round(v, 2) for v in it["rect"]) for it in bucket}
+            label_text = (texts_map or {}).get(idx, "")
+            for r in rects:
+                tup = (float(r[0]), float(r[1]), float(r[2]), float(r[3]))
+                key = tuple(round(v, 2) for v in tup)
+                if key in existing:
+                    continue
+                existing.add(key)
+                bucket.append({"rect": tup, "text": str(label_text).strip()[:80]})
+                added += 1
+        self._sync_redaction_overlays()
+        return added
+
+    def remove_redaction_mark(self, page_index: int, mark_index: int) -> bool:
+        idx = int(page_index)
+        bucket = self.pending_redactions.get(idx)
+        if not bucket or not 0 <= int(mark_index) < len(bucket):
+            return False
+        bucket.pop(int(mark_index))
+        if not bucket:
+            self.pending_redactions.pop(idx, None)
+        self._sync_redaction_overlays()
+        return True
+
+    def clear_redaction_marks(self, page_index: int | None = None):
+        if page_index is None:
+            self.pending_redactions.clear()
+            self.redaction_preview_mode = False
+        else:
+            self.pending_redactions.pop(int(page_index), None)
+            if not self.pending_redactions:
+                self.redaction_preview_mode = False
+        self._sync_redaction_overlays()
+
+    def set_redaction_preview(self, enabled: bool):
+        self.redaction_preview_mode = bool(enabled)
+        self._sync_redaction_overlays()
+
+    def _sync_redaction_overlays(self):
+        for i, label in enumerate(self.page_labels):
+            marks = [item["rect"] for item in self.pending_redactions.get(i, ())]
+            label.redaction_marks = marks
+            label.redaction_preview_mode = self.redaction_preview_mode
+            label.update()
+        total = self.pending_redaction_count()
+        if total > 0:
+            pages = len(self.pending_redactions)
+            self.redaction_bar_label.setText(
+                tr(f"Redaksiyon işaretlendi: {total} alan ({pages} sayfa)")
+            )
+            self.redaction_preview_btn.blockSignals(True)
+            self.redaction_preview_btn.setChecked(self.redaction_preview_mode)
+            self.redaction_preview_btn.blockSignals(False)
+            self.redaction_bar.show()
+        else:
+            self.redaction_preview_btn.blockSignals(True)
+            self.redaction_preview_btn.setChecked(False)
+            self.redaction_preview_btn.blockSignals(False)
+            self.redaction_bar.hide()
+        self.redaction_marks_changed.emit(total)
+
     def render(self):
         self._resize_pages()
 
@@ -1327,6 +2172,7 @@ class DocumentTab(QWidget):
         for i, label in enumerate(self.page_labels):
             label.clear()
             label.zoom = self.zoom
+            label.appearance = self.preferences.appearance
             label.setText(f'Sayfa {i + 1}')
             w, h = self.page_sizes[i]
             label.setFixedSize(max(1, int(w * self.zoom)), max(1, int(h * self.zoom)))
@@ -1355,6 +2201,15 @@ class DocumentTab(QWidget):
             self._timer.stop()
         if hasattr(self, "_drag_scroll_timer"):
             self._drag_scroll_timer.stop()
+        if hasattr(self, "_thumb_drain_timer"):
+            self._thumb_drain_timer.stop()
+        if hasattr(self, "_thumb_stop"):
+            self._thumb_stop.set()
+        if getattr(self, "_thumb_thread", None) is not None and self._thumb_thread.is_alive():
+            self._thumb_thread.join(timeout=2.0)
+        if hasattr(self, "_thumb_lock") and hasattr(self, "_thumb_ready_queue"):
+            with self._thumb_lock:
+                self._thumb_ready_queue.clear()
         if hasattr(self, "translation_popover"):
             self.translation_popover.shutdown()
         if getattr(self.pdf, "raw", None):

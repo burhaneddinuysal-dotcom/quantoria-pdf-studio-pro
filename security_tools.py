@@ -30,6 +30,7 @@ def inspect_security(source: str, password: str | None = None) -> dict:
                 "copy": bool(perms & fitz.PDF_PERM_COPY),
                 "modify": bool(perms & fitz.PDF_PERM_MODIFY),
                 "annotate": bool(perms & fitz.PDF_PERM_ANNOTATE),
+                "form": bool(perms & fitz.PDF_PERM_FORM),
                 "accessibility": bool(perms & fitz.PDF_PERM_ACCESSIBILITY),
             },
         }
@@ -48,6 +49,7 @@ def encrypt_with_permissions(
     allow_modify: bool = True,
     allow_annotate: bool = True,
     allow_accessibility: bool = True,
+    flatten_forms: bool = False,
     source_password: str | None = None,
 ) -> Path:
     """Create an AES-256 encrypted PDF with granular user/owner passwords and permission flags."""
@@ -88,6 +90,8 @@ def encrypt_with_permissions(
     doc = _document(str(src_path), source_password)
     tmp: Path | None = None
     try:
+        if flatten_forms:
+            doc.bake(annots=False, widgets=True)
         with tempfile.NamedTemporaryFile(
             prefix=".quantoria-sec-", suffix=".pdf", dir=dst_path.parent, delete=False
         ) as handle:

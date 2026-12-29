@@ -72,6 +72,7 @@ def test_thumb_actions_rotate_insert_duplicate_delete_and_reorder(tmp_path: Path
     pdf_path = _make_sample_pdf(tmp_path / "ops.pdf", pages=3)
     win = main_mod.MainWindow()
     monkeypatch.setattr(win, "ensure_pro", lambda: True)
+    monkeypatch.setattr(win, "_prepare_safe_save", lambda _title, _suffix="_kopya": win._edit_output(win.current().path))
     try:
         tab = win.open_path(str(pdf_path))
         assert len(tab.pdf) == 3

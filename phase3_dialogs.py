@@ -6,7 +6,7 @@ import re
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
+    QApplication, QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
@@ -81,6 +81,12 @@ class TableExtractorDialog(QDialog):
         self.preview_table.itemChanged.connect(self._on_cell_edited)
         right_lay.addWidget(self.preview_table, 1)
 
+        self.footnote_lbl = QLabel("")
+        self.footnote_lbl.setObjectName("muted")
+        self.footnote_lbl.setWordWrap(True)
+        self.footnote_lbl.hide()
+        right_lay.addWidget(self.footnote_lbl)
+
         splitter.addWidget(right_pane)
         splitter.setStretchFactor(1, 1)
         root.addWidget(splitter, 1)
@@ -94,6 +100,10 @@ class TableExtractorDialog(QDialog):
             btn = QPushButton(tr(label))
             btn.clicked.connect(lambda _c=False, f=fmt: self._pick_and_export(f))
             btns.addWidget(btn)
+        self.btn_copy_tsv = QPushButton(tr("Tabloyu Kopyala (TSV)"))
+        self.btn_copy_tsv.setObjectName("secondary")
+        self.btn_copy_tsv.clicked.connect(self.copy_current_tsv)
+        btns.addWidget(self.btn_copy_tsv)
         self.chk_include_titles = QCheckBox(tr("Dışa aktarmada tablo adını dahil et"))
         self.chk_include_titles.setChecked(True)
         btns.addWidget(self.chk_include_titles)
@@ -148,10 +158,12 @@ class TableExtractorDialog(QDialog):
         if self._tables:
             self.table_list.setCurrentRow(0)
             self._show_table(0)
-            self.status_lbl.setText(tr(f"{len(self._tables)} tablo bulundu"))
+            self.status_lbl.setText(f"{len(self._tables)} {tr('tablo bulundu')} • {tr('%100 Yerel / Çevrimdışı')}")
         else:
             self.title_edit.clear()
             self.method_badge.clear()
+            self.footnote_lbl.clear()
+            self.footnote_lbl.hide()
             self.preview_table.setRowCount(0)
             self.preview_table.setColumnCount(0)
             self.status_lbl.setText(tr("Tablo bulunamadı."))
@@ -165,6 +177,13 @@ class TableExtractorDialog(QDialog):
         self.title_edit.setText(str(table.get("title") or ""))
         self.title_edit.blockSignals(False)
         self.method_badge.setText(self._method_label(table.get("method", "")))
+        fn_text = str(table.get("footnotes") or "").strip()
+        if fn_text:
+            self.footnote_lbl.setText(fn_text)
+            self.footnote_lbl.show()
+        else:
+            self.footnote_lbl.clear()
+            self.footnote_lbl.hide()
 
         rows = table["rows"]
         max_cols = max((len(r) for r in rows), default=0)
@@ -200,6 +219,16 @@ class TableExtractorDialog(QDialog):
         rows = self._tables[idx]["rows"]
         if 0 <= r < len(rows) and 0 <= c < len(rows[r]):
             rows[r][c] = item.text()
+
+    def copy_current_tsv(self) -> str:
+        idx = self.table_list.currentRow()
+        if not (0 <= idx < len(self._tables)):
+            return ""
+        rows = self._tables[idx].get("rows", [])
+        tsv = "\n".join("\t".join(str(c) for c in row) for row in rows)
+        QApplication.clipboard().setText(tsv)
+        self.status_lbl.setText(tr("Tablo panoya kopyalandı (TSV)"))
+        return tsv
 
     def export_current(self, fmt: str, out_path: str | Path) -> str:
         return export_tables(

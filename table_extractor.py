@@ -920,6 +920,38 @@ def _attach_caption_to_table(
     return "", ""
 
 
+def _attach_footnotes_to_table(
+    bbox: tuple[float, float, float, float],
+    lines: list[dict],
+    next_top: float,
+) -> str:
+    """Capture table footnote/source lines immediately below the table bottom rule without polluting rows."""
+    tx0, _ty0, tx1, ty1 = bbox
+    collected: list[str] = []
+    started = False
+    for ln in lines:
+        lx0, ly0, lx1, ly1 = ln["bbox"]
+        if ly0 < ty1 - 1.5:
+            continue
+        if ly0 > next_top - 1.0:
+            break
+        if ly0 - ty1 > (26.0 if not started else 42.0):
+            break
+        if _overlap_1d(tx0 - 20.0, tx1 + 20.0, lx0, lx1) < 15.0:
+            continue
+        txt = ln["text"].strip()
+        if not started:
+            if _FOOTNOTE_START_RE.match(txt):
+                collected.append(txt)
+                started = True
+        else:
+            if len(collected) >= 3 or (ly0 - prev_ly1) > 16.0:
+                break
+            collected.append(txt)
+        prev_ly1 = ly1
+    return " ".join(collected)
+
+
 def extract_tables_from_pdf(
     source: str,
     *,
@@ -1002,17 +1034,20 @@ def extract_tables_from_pdf(
             page_hits.sort(key=lambda h: (h["bbox"][1], h["bbox"][0]))
 
             prev_bottom = 0.0
-            for hit in page_hits:
+            for idx_hit, hit in enumerate(page_hits):
                 rows = hit["rows"]
                 bbox = hit["bbox"]
+                next_top = page_hits[idx_hit + 1]["bbox"][1] if idx_hit + 1 < len(page_hits) else float(page.rect.y1)
                 title, label = _attach_caption_to_table(
                     bbox, lines, captions, horiz_rules, prev_bottom
                 )
+                footnotes = _attach_footnotes_to_table(bbox, lines, next_top)
                 extracted.append({
                     "id": table_idx,
                     "page": page_no,
                     "title": title,
                     "label": label,
+                    "footnotes": footnotes,
                     "rows": rows,
                     "row_count": len(rows),
                     "col_count": max(len(r) for r in rows),

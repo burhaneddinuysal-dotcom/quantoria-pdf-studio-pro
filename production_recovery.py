@@ -30,3 +30,25 @@ def protected_replace(source, replace):
     except OSError:
         pass  # Save succeeded; recovery copy can be cleaned manually.
     return result
+
+
+def find_recovery_copies(source) -> list[Path]:
+    """Return sibling crash-recovery PDF copies left by protected_replace, newest first."""
+    src = Path(source).resolve()
+    if not src.parent.is_dir():
+        return []
+    found: list[tuple[float, Path]] = []
+    for cand in src.parent.glob(f".{src.name}.quantoria-recovery-*.pdf"):
+        try:
+            if not cand.is_file():
+                continue
+            resolved = cand.resolve()
+            if resolved == src:
+                continue
+            st = resolved.stat()
+            if st.st_size >= 100:
+                found.append((st.st_mtime, resolved))
+        except OSError:
+            continue
+    found.sort(key=lambda item: item[0], reverse=True)
+    return [path for _, path in found]

@@ -114,6 +114,21 @@ def audit_steps(source: str, password: str | None = None, *, max_findings=1000):
             add("attachments", "high", "Ekli dosyalar", None,
                 f"PDF içinde {embedded} dosya eki bulunuyor; içerikleri taranmadı.",
                 "Eklerin paylaşılmasını isteyip istemediğinizi kontrol edin.")
+        catalog = doc.pdf_catalog()
+        if doc.xref_get_key(catalog, "AcroForm/XFA")[0] != "null":
+            add("xfa_form", "review", "XFA dinamik form katmanı", None,
+                "Belgede XFA form verisi bulunuyor; dinamik XFA şablonları Quantoria'da çalıştırılmaz.",
+                "Formu XFA destekli bir okuyucuda inceleyin veya düzleştirilmiş kopya isteyin.")
+        js_count = 0
+        if doc.xref_get_key(catalog, "Names/JavaScript")[0] != "null":
+            js_count += 1
+        for key in ("OpenAction", "AA"):
+            k_type, k_val = doc.xref_get_key(catalog, key)
+            if k_type == "xref":
+                match = re.match(r"\s*(\d+)\s+0\s+R", k_val or "")
+                k_val = doc.xref_object(int(match.group(1))) if match else ""
+            if k_type != "null" and re.search(r"/(?:JavaScript|JS)\b", k_val or ""):
+                js_count += 1
         for index, page in enumerate(doc):
             number = index + 1
             text = page.get_text("text")
@@ -158,6 +173,21 @@ def audit_steps(source: str, password: str | None = None, *, max_findings=1000):
                     signatures += 1
                 elif widget.field_value:
                     fields += 1
+                w_aa_kind, w_aa_val = doc.xref_get_key(widget.xref, "AA")
+                if w_aa_kind == "xref":
+                    match = re.match(r"\s*(\d+)\s+0\s+R", w_aa_val or "")
+                    w_aa_val = doc.xref_object(int(match.group(1))) if match else ""
+                has_aa_js = w_aa_kind != "null" and bool(re.search(r"/(?:JavaScript|JS|C)\b", w_aa_val or ""))
+                if (
+                    widget.script_calc
+                    or widget.script_stroke
+                    or widget.script_format
+                    or widget.script_change
+                    or widget.script_blur
+                    or widget.script_focus
+                    or has_aa_js
+                ):
+                    js_count += 1
             if signatures:
                 add("signature", "info", "İmza alanı", number,
                     f"{signatures} imza alanı var; imzalı olup olmadığı ve geçerliliği denetlenmedi.",
@@ -195,6 +225,10 @@ def audit_steps(source: str, password: str | None = None, *, max_findings=1000):
         final = path.stat()
         if (initial.st_size, initial.st_mtime_ns) != (final.st_size, final.st_mtime_ns):
             raise ValueError("Belge tarama sırasında değişti. İncelemeyi yeniden başlatın.")
+    if js_count > 0:
+        add("pdf_javascript", "high", "PDF içi JavaScript / hesaplama betiği", None,
+            f"Belgede {js_count} adet PDF içi JavaScript veya otomatik hesaplama betiği bulundu; güvenlik gereği çalıştırılmaz.",
+            "Otomatik hesaplanan form alanlarını elle doğrulayın; güvenilmeyen betikli belgeleri paylaşmadan önce inceleyin.")
     findings.sort(key=lambda f: ({"high": 0, "review": 1, "info": 2}[f.severity], f.page or 0))
     yield AuditReport(path.name, total, total, tuple(findings), truncated,
                       datetime.now(timezone.utc).isoformat(timespec="seconds"))

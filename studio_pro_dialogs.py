@@ -181,7 +181,8 @@ class BlockEditorDialog(QDialog):
             return
         for b in self.blocks:
             preview = " ".join(b["text"].split())[:65]
-            self.block_list.addItem(f"#{b['index'] + 1} ({b['font_size']}pt) — {preview}")
+            tag = " [Tablo]" if b.get("in_table") else ""
+            self.block_list.addItem(f"#{b['index'] + 1} ({b['font_size']}pt){tag} — {preview}")
         initial_row = 0
         if self.click_point is not None and self.blocks:
             px, py = float(self.click_point[0]), float(self.click_point[1])
@@ -226,6 +227,11 @@ class BlockEditorDialog(QDialog):
             self.editor.setPlainText(b["text"])
             self.size_spin.setValue(max(6.0, min(72.0, float(b["font_size"]))))
             self.chosen_color = tuple(b["color"])
+            matched_font = b.get("font_name")
+            if matched_font:
+                idx = self.font_box.findText(matched_font)
+                if idx >= 0:
+                    self.font_box.setCurrentIndex(idx)
 
     def _pick_color(self):
         initial = QColor.fromRgbF(*self.chosen_color)
@@ -961,6 +967,7 @@ class PreflightPdfADialog(QDialog):
 
         details = QPlainTextEdit()
         details.setReadOnly(True)
+        details.setAccessibleName(tr("Preflight ve erişilebilirlik raporu"))
         lines = [
             f"Toplam sayfa: {report['pages']}",
             f"Şifreli: {'Evet' if report['encrypted'] else 'Hayır'}",
@@ -973,6 +980,31 @@ class PreflightPdfADialog(QDialog):
             "Tespit Edilen Bulgular:",
         ]
         lines.extend(f"• {item}" for item in (report["issues"] or ["Kritik preflight sorunu bulunamadı."]))
+        acc = report.get("accessibility")
+        if isinstance(acc, dict):
+            title_status = (
+                "Var / DisplayDocTitle=true"
+                if acc.get("title") and acc.get("display_doc_title")
+                else ("Eksik başlık" if not acc.get("title") else "DisplayDocTitle=false")
+            )
+            lines.extend([
+                "",
+                "Erişilebilirlik ve PDF/UA Ön Kontrolü (Salt Okunur):",
+                f"Etiketli PDF (/StructTreeRoot + /MarkInfo): {'Evet' if acc.get('tagged') else 'Hayır'}",
+                f"Belge dili (/Lang): {acc.get('lang') or 'Eksik'}",
+                f"Başlık / DisplayDocTitle: {title_status}",
+                f"PDF/UA XMP bildirimi: {'Var' if acc.get('has_pdfua_xmp') else 'Yok'}",
+                f"Yapı düğümü / Başlık / Görsel (/Alt): "
+                f"{acc.get('struct_elem_count', 0)} / {acc.get('heading_count', 0)} / "
+                f"{acc.get('figures_with_alt', 0)}/{acc.get('figure_count', 0)}",
+            ])
+            acc_issues = acc.get("issues") or []
+            if acc_issues:
+                lines.extend(f"• {item}" for item in acc_issues)
+            else:
+                lines.append("• Temel PDF/UA ön kontrolleri geçti.")
+            if acc.get("boundary_note"):
+                lines.append(acc["boundary_note"])
         details.setPlainText("\n".join(lines))
         layout.addWidget(details, 1)
 
@@ -1322,6 +1354,7 @@ class _LlmWorker(QThread):
 class AiAssistantDialog(QDialog):
     """Offline-first AI Document Assistant (summary, Turkish Q&A, contract risk radar, non-blocking LLM)."""
     page_requested = Signal(int)
+    citation_requested = Signal(int, str)
 
     def __init__(self, path: str, password: str | None = None, parent=None):
         super().__init__(parent)
@@ -1329,13 +1362,16 @@ class AiAssistantDialog(QDialog):
         self.password = password
         self._worker: _LlmWorker | None = None
         self._qa_history: list[str] = []
+        self._summary_security_notes: list[str] = []
+        self._pending_llm_citations: list[dict] = []
+        self._pending_llm_processing: dict = {}
         self.settings = QSettings(QSettings.defaultFormat(), QSettings.Scope.UserScope, "Quantoria", "PDF Studio")
         self.setWindowTitle("Quantoria • AI Belge Asistanı (Yerel / Hibrit)")
         self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
         self.resize(920, 690)
 
         layout = QVBoxLayout(self)
-        self.security_banner = QLabel(tr("Güvenlik Durumu: %100 Yerel / Maskeleme Etkin"))
+        self.security_banner = QLabel(tr("Veri İşleme: %100 Yerel / Çevrimdışı (veriler cihazdan çıkmaz)"))
         self.security_banner.setObjectName("inspectorBadge")
         self.security_banner.setWordWrap(True)
         layout.addWidget(self.security_banner)
@@ -1406,6 +1442,9 @@ class AiAssistantDialog(QDialog):
             tr("LLM'e göndermeden önce kişisel verileri otomatik maskele (TCKN, IBAN, kart, e-posta, telefon)")
         )
         self.mask_pii_chk.setChecked(True)
+        self.local_only_chk.toggled.connect(self._refresh_processing_banner)
+        self.mask_pii_chk.toggled.connect(self._refresh_processing_banner)
+        self.llm_url.textChanged.connect(self._refresh_processing_banner)
         self.ask_llm_btn = QPushButton("LLM ile Yanıtla")
         self.ask_llm_btn.clicked.connect(self._ask_llm)
         lf.addRow("Endpoint URL:", self.llm_url)
@@ -1476,9 +1515,27 @@ class AiAssistantDialog(QDialog):
         self._load_ai_traces()
 
     def _jump_list_item(self, item: QListWidgetItem):
-        page = item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(page, int) and page >= 1:
-            self.page_requested.emit(page)
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(data, dict) and isinstance(data.get("page"), int) and data["page"] >= 1:
+            pg = int(data["page"])
+            quote = str(data.get("quote") or "")
+            self.page_requested.emit(pg)
+            if quote:
+                self.citation_requested.emit(pg, quote)
+        elif isinstance(data, int) and data >= 1:
+            self.page_requested.emit(data)
+
+    def _refresh_processing_banner(self):
+        from ai_assistant import describe_ai_processing
+        allow_remote = not self.local_only_chk.isChecked()
+        mask_pii = self.mask_pii_chk.isChecked()
+        endpoint = self.llm_url.text().strip()
+        if allow_remote and endpoint:
+            proc = describe_ai_processing("llm", endpoint_url=endpoint, allow_remote=allow_remote, mask_pii=mask_pii)
+        else:
+            proc = describe_ai_processing("local_offline")
+        parts = [tr(proc["label"])] + list(self._summary_security_notes)
+        self.security_banner.setText("  •  ".join(parts))
 
     def _load_summary(self):
         try:
@@ -1487,12 +1544,12 @@ class AiAssistantDialog(QDialog):
             pii = res.get("pii_summary", {})
             pii_total = int(pii.get("total", 0))
             inj = res.get("prompt_injection_warnings", [])
-            banner_parts = [tr("Güvenlik Durumu: %100 Yerel / Maskeleme Etkin")]
+            self._summary_security_notes = []
             if pii_total:
-                banner_parts.append(f"{tr('Kişisel veri (KVKK) adayı:')} {pii_total}")
+                self._summary_security_notes.append(f"{tr('Kişisel veri (KVKK) adayı:')} {pii_total}")
             if inj:
-                banner_parts.append(f"{tr('Prompt-injection uyarısı:')} {len(inj)}")
-            self.security_banner.setText("  •  ".join(banner_parts))
+                self._summary_security_notes.append(f"{tr('Prompt-injection uyarısı:')} {len(inj)}")
+            self._refresh_processing_banner()
 
             lines = [
                 f"Toplam Sayfa: {res['pages']}",
@@ -1602,11 +1659,19 @@ class AiAssistantDialog(QDialog):
             if not hits:
                 self.qa_out.setPlainText(res["direct_answer"])
                 return
-            parts = [
+            proc = res.get("processing") or {}
+            parts = []
+            if proc.get("label"):
+                parts.append(tr(proc["label"]))
+            parts.extend([
                 f"Soru: {q}",
                 f"Doğrudan Yanıt (Güven: {res['confidence']}):",
                 res["direct_answer"],
-            ]
+            ])
+            if res.get("citations"):
+                parts.append("\nDayanak Sayfa ve Alıntılar:")
+                for cit in res["citations"]:
+                    parts.append(f"• [Sayfa {cit['page']}] “{cit['quote']}”")
             if res["related_amounts"]:
                 parts.append(f"İlgili Tutarlar: {', '.join(res['related_amounts'])}")
             if res["related_dates"]:
@@ -1615,10 +1680,13 @@ class AiAssistantDialog(QDialog):
                 parts.append(
                     f"[Güvenlik Notu] Belgede {len(res['injection_warnings'])} adet prompt-injection kalıbı tespit edildi."
                 )
+            if res.get("hypothesis_notice"):
+                parts.append(f"Not: {tr(res['hypothesis_notice'])}")
             parts.append("\nKaynak Pasajlar:")
             for h in hits:
-                it = QListWidgetItem(f"[Sayfa {h['page']} · Skor {h['score']}] {h['excerpt'][:140]}…")
-                it.setData(Qt.ItemDataRole.UserRole, int(h["page"]))
+                quote = str(h.get("quote") or h["excerpt"][:140])
+                it = QListWidgetItem(f"[Sayfa {h['page']} · Skor {h['score']}] “{quote[:140]}”")
+                it.setData(Qt.ItemDataRole.UserRole, {"page": int(h["page"]), "quote": quote})
                 self.qa_hits_list.addItem(it)
                 parts.append(f"[Sayfa {h['page']} · Skor {h['score']}]\n{h['excerpt']}")
             entry = "\n".join(parts)
@@ -1637,14 +1705,33 @@ class AiAssistantDialog(QDialog):
         mask_pii = self.mask_pii_chk.isChecked()
         try:
             from urllib.parse import urlparse
-            from ai_assistant import answer_question_offline, mask_pii_for_llm, validate_llm_endpoint
+            from ai_assistant import (
+                answer_question_offline,
+                describe_ai_processing,
+                mask_pii_for_llm,
+                validate_llm_endpoint,
+            )
 
             normalized_url, is_local = validate_llm_endpoint(endpoint, allow_remote=allow_remote)
             try:
                 hits = answer_question_offline(self.path, q, top_k=6, password=self.password)
                 ctx = "\n\n".join(f"[Sayfa {h['page']}] {h['excerpt']}" for h in hits) or self.summary_out.toPlainText()
             except Exception:
+                hits = []
                 ctx = self.summary_out.toPlainText()
+
+            self._pending_llm_citations = [
+                {"page": int(h["page"]), "quote": str(h.get("quote") or h["excerpt"][:180]), "score": float(h["score"])}
+                for h in hits[:4]
+            ]
+            self._pending_llm_processing = describe_ai_processing(
+                "llm", endpoint_url=normalized_url, allow_remote=allow_remote, mask_pii=mask_pii
+            )
+            self.qa_hits_list.clear()
+            for cit in self._pending_llm_citations:
+                it = QListWidgetItem(f"[Sayfa {cit['page']} · Skor {cit['score']}] “{cit['quote'][:140]}”")
+                it.setData(Qt.ItemDataRole.UserRole, {"page": cit["page"], "quote": cit["quote"]})
+                self.qa_hits_list.addItem(it)
 
             masked_ctx, pii_counts = mask_pii_for_llm(ctx) if mask_pii else (ctx, {"total": 0})
             if not is_local:
@@ -1688,7 +1775,17 @@ class AiAssistantDialog(QDialog):
     def _on_llm_done(self, ans: str):
         self.ask_llm_btn.setEnabled(True)
         self._worker = None
-        self._qa_history.append(f"[LLM Yanıtı]\n{ans}")
+        proc = self._pending_llm_processing or {}
+        lines = []
+        if proc.get("label"):
+            lines.append(tr(proc["label"]))
+        lines.append("[LLM Yanıtı]")
+        lines.append(ans)
+        if self._pending_llm_citations:
+            lines.append("\nDayanak Sayfa ve Alıntılar:")
+            for cit in self._pending_llm_citations:
+                lines.append(f"• [Sayfa {cit['page']}] “{cit['quote']}”")
+        self._qa_history.append("\n".join(lines))
         self.qa_out.setPlainText("\n\n════════════════════\n\n".join(reversed(self._qa_history[-5:])))
 
     def _on_llm_error(self, err: str):

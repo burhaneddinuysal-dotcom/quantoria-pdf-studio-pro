@@ -19,6 +19,7 @@ class CertificateDialog(QDialog):
         super().__init__(parent)
         self.source = source
         self.roots = []
+        self.crls = []
         self._last_reports = []
         self.setWindowTitle("Sertifikalar ve dijital imza")
         self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
@@ -35,7 +36,8 @@ class CertificateDialog(QDialog):
         layout = QVBoxLayout(self)
         label = QLabel(
             "PFX/P12 sertifikanızla PAdES-B veya RFC 3161 zaman damgalı PAdES-T dijital imzalı "
-            "yeni bir PDF kopyası oluşturun. Parola hiçbir yere kaydedilmez."
+            "yeni bir PDF kopyası oluşturun. Parola hiçbir yere kaydedilmez. "
+            + tr("Bu araç kriptografik sertifikalı dijital imza (PAdES) üretir ve doğrular; görsel PNG/JPEG imza kriptografik değildir.")
         )
         label.setWordWrap(True)
         layout.addWidget(label)
@@ -135,6 +137,10 @@ class CertificateDialog(QDialog):
         root.setObjectName("secondary")
         root.clicked.connect(self.choose_roots)
         row.addWidget(root)
+        crl_btn = QPushButton(tr("CRL seç (çevrimdışı)…"))
+        crl_btn.setObjectName("secondary")
+        crl_btn.clicked.connect(self.choose_crls)
+        row.addWidget(crl_btn)
         verify = QPushButton("Belgedeki imzaları doğrula")
         verify.clicked.connect(self.verify)
         row.addWidget(verify)
@@ -147,6 +153,8 @@ class CertificateDialog(QDialog):
 
         self.root_label = QLabel("Güven kökü seçilmedi.")
         layout.addWidget(self.root_label)
+        self.crl_label = QLabel(tr("CRL seçilmedi (çevrimdışı iptal kontrolü için yerel CRL ekleyebilirsiniz)."))
+        layout.addWidget(self.crl_label)
         note = QLabel(
             "Doğrulama çevrimdışıdır. İnternet üzerinden iptal durumu (OCSP/CRL) ve harici güven listesi kontrolü yapılmaz. "
             "Bütünlük ve sertifika güveni ayrı raporlanır."
@@ -184,6 +192,14 @@ class CertificateDialog(QDialog):
         if paths:
             self.roots = paths
             self.root_label.setText("; ".join(Path(p).name for p in paths))
+
+    def choose_crls(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, tr("Yerel CRL dosyaları"), "", "CRL (*.crl *.pem *.der)"
+        )
+        if paths:
+            self.crls = paths
+            self.crl_label.setText("; ".join(Path(p).name for p in paths))
 
     def sign(self):
         if not self.pfx.text():
@@ -224,8 +240,25 @@ class CertificateDialog(QDialog):
             self.password.clear()
 
     def verify(self):
+        trust_labels = {
+            "trusted": tr("Güvenilir (seçilen köklerle doğrulandı)"),
+            "revoked": tr("İPTAL EDİLMİŞ SERTİFİKA"),
+            "unverifiable_no_roots": tr("Doğrulanamadı (güven kökü seçilmedi)"),
+            "untrusted": tr("Güvenilmiyor (seçilen köklerle eşleşmedi veya süresi dolmuş)"),
+        }
+        rev_labels = {
+            "revoked": tr("İPTAL EDİLMİŞ (yerel/DSS CRL)"),
+            "checked_good": tr("İptal edilmemiş (çevrimdışı CRL/DSS doğrulandı)"),
+            "not_checked_offline": tr("Doğrulanamadı (çevrimdışı; OCSP/CRL verisi yok)"),
+        }
+        mod_labels = {
+            "none": tr("Değişiklik yok"),
+            "allowed_changes": tr("İzin verilen ekleme (ör. form doldurma)"),
+            "disallowed_changes": tr("İzin verilmeyen imza sonrası değişiklik (DocMDP ihlali)"),
+            "tampered": tr("BOZULMUŞ — belge imzadan sonra değiştirilmiş"),
+        }
         try:
-            reports = verify_signatures(self.source, self.roots)
+            reports = verify_signatures(self.source, self.roots, crls=self.crls)
             self._last_reports = reports
             self.export_btn.setEnabled(True)
             blocks = []
@@ -233,6 +266,10 @@ class CertificateDialog(QDialog):
                 ts_text = "Var" if report.has_timestamp else "Yok"
                 if report.timestamp_time:
                     ts_text += f" ({report.timestamp_time})"
+                if report.has_timestamp:
+                    ts_text += " — " + (
+                        tr("Güvenilir TSA") if report.timestamp_trusted else tr("TSA güveni doğrulanamadı")
+                    )
                 ltv_text = report.dss_summary or ("Mevcut" if report.ltv_dss_present else "Yok")
                 blocks.append(
                     f"Alan: {report.field}\n"
@@ -242,9 +279,12 @@ class CertificateDialog(QDialog):
                     f"Belge bütünlüğü: {report.intact}\n"
                     f"Kriptografik imza: {report.valid}\n"
                     f"Seçilen köklere güven: {report.trusted}\n"
+                    f"Güven durumu: {trust_labels.get(report.trust_status, report.trust_status)}\n"
+                    f"İptal durumu (OCSP/CRL): {rev_labels.get(report.revocation_status, report.revocation_status)}\n"
                     f"Zaman Damgası (RFC 3161): {ts_text}\n"
                     f"LTV / DSS: {ltv_text}\n"
                     f"DocMDP: {report.docmdp_ok}\n"
+                    f"İmza sonrası değişiklik: {mod_labels.get(report.modification_status, report.modification_status)}\n"
                     f"Kapsama: {report.coverage}\n"
                     f"Değişiklik: {report.modification}\n\n"
                     f"{report.details}"

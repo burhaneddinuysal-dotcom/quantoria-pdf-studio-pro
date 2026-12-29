@@ -33,14 +33,24 @@ def add_selection_note(source, output, page_index, rect, message, kind='comment'
     doc = _document(source, password)
     try:
         page, area = _rect(doc, page_index, rect)
+        from annotation_manager import ensure_annot_nm, pdf_timestamp
+        ts = pdf_timestamp()
         if kind == 'replacement':
             marker = page.add_strikeout_annot(area)
-            marker.set_info(content='Önerilen metin: '+message.strip(), title='Quantoria metin değiştirme önerisi')
+            marker.set_info(
+                content='Önerilen metin: '+message.strip(),
+                title=author or 'Quantoria metin değiştirme önerisi',
+                creationDate=ts,
+                modDate=ts,
+            )
         else:
             marker = page.add_text_annot(area.tl, message.strip(), icon='Note')
-        if author:
-            marker.set_info(title=author)
+            info = {'creationDate': ts, 'modDate': ts}
+            if author:
+                info['title'] = author
+            marker.set_info(info)
         marker.update()
+        ensure_annot_nm(doc, marker.xref)
         return _write(doc,source,output)
     finally:
         doc.close()

@@ -229,7 +229,11 @@ class CitationDialog(QDialog):
         if self._selected_text.strip():
             self.quote_view.setPlainText(format_quote(self._selected_text, meta, self._selected_pages))
         missing = missing_fields(meta)
-        src_lbl = "Crossref" if meta.get("source") == "crossref" else tr("PDF üstverisi")
+        src_lbl = (
+            tr("Veri İşleme: Crossref (Çevrimiçi DOI)")
+            if meta.get("source") == "crossref"
+            else tr("Veri İşleme: Yerel PDF (Çevrimdışı)")
+        )
         if missing:
             self.status_badge.setText(f"{src_lbl}  •  {tr('Eksik alan:')} {', '.join(missing)}")
         else:

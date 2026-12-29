@@ -28,6 +28,11 @@ class LicenseDialog(QDialog):
         self.description = QLabel(tr("PDF düzenleme, OCR, dönüştürme, formlar ve diğer yerel araçlar. Microsoft Store üzerinden tek seferlik satın alma; abonelik gerekmez."))
         self.description.setWordWrap(True)
         layout.addWidget(self.description)
+        self.terms_label = QLabel()
+        self.terms_label.setWordWrap(True)
+        self.terms_label.setObjectName("muted")
+        self.terms_label.hide()
+        layout.addWidget(self.terms_label)
         self.price = QLabel()
         self.price.setObjectName("section")
         self.price.setWordWrap(True)
@@ -62,11 +67,18 @@ class LicenseDialog(QDialog):
             self.setWindowTitle(tr("Quantoria PDF Studio Pro — Lisans"))
             self.status.setText(tr("GNU AGPL-3.0-or-later • Tüm özellikler ücretsiz ve açık"))
             self.description.setText(tr("Quantoria PDF Studio Pro özgür ve açık kaynaklı bir yazılımdır (GNU AGPL-3.0-or-later). Tüm PDF düzenleme, OCR, dönüştürme, form ve yerel araçlar herhangi bir ücret, deneme süresi veya lisans kilidi olmadan kullanılabilir."))
+            self.terms_label.setText(
+                "• " + tr("Fiyat: Ücretsiz (0 TL) — abonelik, reklam veya gizli ücret yoktur.") + "\n"
+                "• " + tr("Lisans: GNU AGPL-3.0-or-later — kaynak kodunu inceleyebilir, değiştirebilir ve aynı lisansla dağıtabilirsiniz; garanti verilmez.") + "\n"
+                "• " + tr("Veri İşleme: Temel PDF, OCR, tablo, atıf ve AI özet araçları %100 yerel çalışır; çevrimiçi araçlar yalnızca açık onayınızla veri gönderir.")
+            )
+            self.terms_label.setVisible(True)
             self.price.setVisible(False)
             self.sale.setVisible(False)
             self.buy.setVisible(False)
             self.restore.setVisible(False)
             return
+        self.terms_label.setVisible(False)
         self.price.setVisible(True)
         self.sale.setVisible(True)
         self.buy.setVisible(True)
@@ -96,6 +108,8 @@ class LicenseDialog(QDialog):
             self.sale.setText(tr(controller.notice))
         elif not controller:
             self.sale.setText(tr("Ödeme için Microsoft Store'dan kurulmuş uygulama gerekir. Geliştirme sürümünde gerçek satın alma yapılmaz."))
+        elif self.store.current().pro:
+            self.sale.setText(tr("Tam sürüm etkin — ek ödeme veya abonelik gerekmez."))
         else:
             self.sale.setText(tr("Ödeme Microsoft Store'un güvenli ekranında yapılır. Lisans dosyası yüklemeniz gerekmez."))
         if self._auto_close_on_unlock and self.store.access().allowed and self.isVisible():

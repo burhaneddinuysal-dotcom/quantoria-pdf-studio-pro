@@ -4,16 +4,17 @@ from __future__ import annotations
 import sys
 import os
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 import pypdfium2 as pdfium
-from PySide6.QtCore import Qt, QSize, QTimer, Signal, QMimeData, QEvent, QUrl
+from PySide6.QtCore import Qt, QSize, QTimer, Signal, QMimeData, QEvent, QEventLoop, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QImage, QKeySequence, QPixmap, QIcon, QPainter, QColor, QPen, QFont, QFontDatabase
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDockWidget, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
+    QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton,
     QScrollArea, QSlider, QSpinBox, QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
     QStatusBar, QMenu, QAbstractItemView, QFrame, QGridLayout, QPlainTextEdit, QComboBox, QTabBar, QSizePolicy, QAbstractSpinBox, QToolButton,
 )
@@ -21,13 +22,14 @@ from PySide6.QtWidgets import (
 from zoom_control import ZoomPercentEdit, PageNumberEdit
 from pdf_scroll_area import PdfScrollArea
 from pdf_rendering import render_page_pixmap as _pixmap_from_page
-from search_engine import search_document
+from search_engine import search_document, search_document_detailed
 from selection_gestures import select_word_at, select_line_at, select_paragraph_at
 from undo_history import PdfUndoHistory
 from page_tools import add_blank_pages, insert_pdf_pages, duplicate_pages, move_pages
 from pro_tools import (
     annotate_selection, annotate_selection_pages, clean_metadata,
-    optimize_pdf, place_image, redact_area, redact_areas,
+    compute_safe_redaction_rects, optimize_pdf, place_image, redact_area, redact_areas,
+    verify_redaction_output,
 )
 from pdf_core import merge, merge_advanced, extract, delete_pages, rotate, encrypt, metadata, parse_pages, reorder, split_every, add_note, export_text, images_to_pdf, pdf_to_images, add_text_box, add_watermark, add_watermark_advanced, add_page_numbers, replace_text_at, find_word_at, search_words, words_on_page, selected_word_range, insert_text_at
 
@@ -81,7 +83,12 @@ class MainWindow(QMainWindow):
         self._fullscreen_state = None
         self.presentation_timer = QTimer(self)
         self.presentation_timer.timeout.connect(self._presentation_next)
+        self._session_checkpoint_timer = QTimer(self)
+        self._session_checkpoint_timer.setSingleShot(True)
+        self._session_checkpoint_timer.setInterval(250)
+        self._session_checkpoint_timer.timeout.connect(self._checkpoint_open_session)
         self._pending_inplace = {}
+        self._pending_backups = {}
         self.undo_history = PdfUndoHistory(limit=20)
         self.setWindowTitle('Quantoria PDF Studio — ' + ('Pro Desktop' if self.license_store.current().pro else 'Free') + ' — Workspace 2.0')
         self.resize(1350, 850)
@@ -147,6 +154,15 @@ class MainWindow(QMainWindow):
         self._access_disabled_dialogs = []
         self._pending_startup_paths: list[str] = []
         self._pending_session_restore: bool = False
+        self._op_busy = False
+        self._last_op_metrics = None
+        self.op_progress = QProgressBar()
+        self.op_progress.setRange(0, 0)
+        self.op_progress.setFixedWidth(110)
+        self.op_progress.setFixedHeight(14)
+        self.op_progress.setTextVisible(False)
+        self.op_progress.hide()
+        self.statusBar().addPermanentWidget(self.op_progress)
         self.doc_stats_label = QLabel()
         self.doc_stats_label.setObjectName('navMuted')
         self.statusBar().addPermanentWidget(self.doc_stats_label)
@@ -197,6 +213,8 @@ class MainWindow(QMainWindow):
     def _sync_language_actions(self, code):
         for value, action in self.language_actions.items():
             action.setChecked(value == self.interface_languages.preference)
+        if hasattr(self, 'doc_stats_label') and self.current() is not None:
+            self.refresh()
 
     def show_tool_center(self):
         from tool_center import ToolCenter
@@ -509,7 +527,7 @@ class MainWindow(QMainWindow):
         try:
             dialog = FillFormDialog(tab.path, tab.password, self)
             if dialog.exec() == QDialog.DialogCode.Accepted:
-                output = self._edit_output(tab.path)
+                output = self._prepare_safe_save('Form doldurma', '_form')
                 if output:
                     self._run_op('Form doldurma', fill_form_fields, tab.path, output,
                                  dialog.updates(), password=tab.password)
@@ -527,7 +545,10 @@ class MainWindow(QMainWindow):
             dialog = PlacementDialog(tab.path, tab.index, tab.password, mode, self)
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return
-            output = self._edit_output(tab.path)
+            if mode == 'form':
+                output = self._prepare_safe_save('Form alanı ekleme', '_form')
+            else:
+                output = self._edit_output(tab.path)
             if not output:
                 return
             page = dialog.page.value()-1
@@ -592,6 +613,7 @@ class MainWindow(QMainWindow):
     def _on_main_tab_changed(self, index: int):
         if index == 0 and hasattr(self, 'home') and hasattr(self.home, 'refresh_recent'):
             self.home.refresh_recent()
+        self._schedule_session_checkpoint()
         self.refresh()
 
     def _update_recent_menu(self):
@@ -775,7 +797,7 @@ class MainWindow(QMainWindow):
                 else:
                     actions.append((tr('Aç'), lambda p=target: QDesktopServices.openUrl(QUrl.fromLocalFile(p))))
             actions.append((tr('Klasörde Göster'), lambda p=target: self._reveal_file_in_explorer(p)))
-        return toasts.show_toast(title, message, actions, timeout_ms=timeout_ms, kind=kind)
+        return toasts.show_toast(tr(title), tr(message), actions, timeout_ms=timeout_ms, kind=kind)
 
     def stop_reading(self):
         if self.speech_reader is not None:
@@ -1113,11 +1135,18 @@ class MainWindow(QMainWindow):
         self._search_lead_action = self.search_box.addAction(command_icon('search'), QLineEdit.ActionPosition.LeadingPosition)
         self.search_box.setClearButtonEnabled(True)
         self.search_box.returnPressed.connect(self.find_text)
+        self.search_box.textChanged.connect(self._on_search_text_changed)
         search_lay.addWidget(self.search_box)
         find_act = _nav_action('Bul', self.find_text, icon_key='search')
         find_btn = self._capsule_btn(find_act, icon_only=False)
         find_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         search_lay.addWidget(find_btn)
+        self.search_count_label = QLabel('')
+        self.search_count_label.setObjectName('navMuted')
+        self.search_count_label.setAccessibleName(tr('Arama sonuç sayısı'))
+        self.search_count_label.setMinimumWidth(46)
+        self.search_count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        search_lay.addWidget(self.search_count_label)
         search_lay.addWidget(self._capsule_divider())
         focus_search = QAction(command_icon('search'), 'PDF içinde ara', self)
         focus_search.setProperty('_icon_key', 'search')
@@ -1476,18 +1505,47 @@ class MainWindow(QMainWindow):
         dlg = BookmarkEditorDialog(tab.path, tab.password, self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        output = self._edit_output(tab.path)
+        output = self._prepare_safe_save('Yer imleri', '_yerimi')
         if not output:
             return
         if dlg.auto_requested:
+            from production_recovery import digest as _file_digest
+            src_resolved = Path(tab.path).resolve()
+            pre_digest = _file_digest(src_resolved) if src_resolved.is_file() else None
+            existed_before = Path(output).exists()
             try:
-                saved, count = auto_generate_bookmarks(tab.path, output, password=tab.password)
-                self._commit_result(saved, tab.password, 'Otomatik yer imleri')
+                saved, count = self._run_in_worker(
+                    'Otomatik yer imleri',
+                    auto_generate_bookmarks,
+                    tab.path,
+                    output,
+                    password=tab.password,
+                )
+                if str(output) in self._pending_inplace:
+                    backup_path = self._pending_backups.pop(str(output), None)
+                    self._commit_result(saved, tab.password, 'Otomatik yer imleri')
+                    if backup_path:
+                        self.statusBar().showMessage(
+                            tr('Yedek kopya oluşturuldu') + f': {Path(backup_path).name}'
+                        )
+                else:
+                    self._commit_result(saved, tab.password, 'Otomatik yer imleri')
+                    self.statusBar().showMessage(
+                        tr('Güvenli yeni kopya oluşturuldu; kaynak dosya korundu') + f': {Path(str(saved)).name}'
+                    )
                 QMessageBox.information(self, 'Yer İmleri', f'{count} adet yer imi başlıklardan otomatik oluşturuldu.')
             except Exception as exc:
+                in_place = str(output) in self._pending_inplace
                 self._pending_inplace.pop(output, None)
-                Path(output).unlink(missing_ok=True)
-                QMessageBox.warning(self, 'Yer İmleri', str(exc))
+                backup_path = self._pending_backups.pop(str(output), None)
+                if (in_place or not existed_before) and Path(output).resolve() != src_resolved:
+                    Path(output).unlink(missing_ok=True)
+                notes = [str(exc)]
+                if pre_digest is not None and src_resolved.is_file() and _file_digest(src_resolved) == pre_digest:
+                    notes.append(tr('Kaynak dosya korundu ve değiştirilmedi') + f': {src_resolved.name}')
+                if backup_path:
+                    notes.append(tr('Yedek kopya korundu') + f': {Path(backup_path).name}')
+                QMessageBox.warning(self, 'Yer İmleri', '\n'.join(notes))
             return
         self._run_op('Yer imlerini kaydetme', set_bookmarks, tab.path, output, dlg.entries(), password=tab.password)
 
@@ -1651,6 +1709,7 @@ class MainWindow(QMainWindow):
         from studio_pro_dialogs import AiAssistantDialog
         dlg = AiAssistantDialog(tab.path, tab.password, self)
         dlg.page_requested.connect(lambda page: tab.goto(page - 1))
+        dlg.citation_requested.connect(lambda page, quote: tab.jump_to_quote(page - 1, quote))
         dlg.exec()
 
     def ai_trace_dialog(self):
@@ -1849,6 +1908,7 @@ class MainWindow(QMainWindow):
                     allow_modify=data['allow_modify'],
                     allow_annotate=data['allow_annotate'],
                     allow_accessibility=data['allow_accessibility'],
+                    flatten_forms=bool(data.get('flatten_forms', False)),
                     source_password=tab.password,
                 )
         else:
@@ -1992,7 +2052,7 @@ class MainWindow(QMainWindow):
                 tab.render()
         self._sync_reading_mode_menu()
         names = {'normal': 'Normal', 'sepia': 'Sepya', 'night': 'Gece okuma'}
-        self.statusBar().showMessage(f"Okuma modu: {tr(names[mode])}", 3000)
+        self.statusBar().showMessage(f"{tr('Okuma modu')}: {tr(names[mode])}", 3000)
 
     def cycle_page_appearance(self):
         order = ['normal', 'sepia', 'night']
@@ -2019,25 +2079,133 @@ class MainWindow(QMainWindow):
             self.dark_theme_action.blockSignals(False)
         self._refresh_theme_icons()
 
-    def _edit_annotation_from_sidebar(self, tab, page_idx: int, xref: int, current_content: str):
+    def _edit_annotation_from_sidebar(self, tab, page_idx: int, xref: int, current_content: str, *, direct_text: str | None = None):
         if not self.ensure_pro():
             return
-        new_text, ok = QInputDialog.getMultiLineText(
-            self, 'Yorumu Düzenle', f'{page_idx + 1}. sayfadaki açıklama metni:', current_content
-        )
-        if not ok:
-            return
-        output = self._edit_output(tab.path)
+        if direct_text is not None:
+            new_text = direct_text
+        else:
+            new_text, ok = QInputDialog.getMultiLineText(
+                self, 'Yorumu Düzenle', f'{page_idx + 1}. sayfadaki açıklama metni:', current_content
+            )
+            if not ok:
+                return
+        output = self._prepare_safe_save('Yorum düzenleme', '_yorum')
         if output:
             from annotation_manager import update_annotation_text
-            self._run_op('Yorum düzenleme', update_annotation_text, tab.path, output, page_idx, xref, new_text, password=tab.password)
+            self._run_op(
+                'Yorum düzenleme',
+                update_annotation_text,
+                tab.path,
+                output,
+                page_idx,
+                xref,
+                new_text,
+                password=tab.password,
+                author=self.preferences.comment_author,
+            )
+
+    def _reply_annotation_from_sidebar(self, tab, page_idx: int, xref: int, reply_text: str = ''):
+        if not self.ensure_pro():
+            return
+        text = str(reply_text or '').strip()
+        if not text:
+            entered, ok = QInputDialog.getMultiLineText(
+                self, tr('Yanıtla…'), f'{page_idx + 1}. sayfadaki yoruma yanıt:'
+            )
+            if not ok or not entered.strip():
+                return
+            text = entered.strip()
+        output = self._prepare_safe_save('Yorum yanıtlama', '_yanit')
+        if output:
+            from annotation_manager import add_annotation_reply
+            self._run_op(
+                'Yorum yanıtlama',
+                add_annotation_reply,
+                tab.path,
+                output,
+                page_idx,
+                xref,
+                text,
+                author=self.preferences.comment_author,
+                password=tab.password,
+            )
+
+    def _set_annotation_status_from_sidebar(self, tab, page_idx: int, xref: int, status_code: str):
+        if not self.ensure_pro():
+            return
+        output = self._prepare_safe_save('Yorum durumu güncelleme', '_durum')
+        if output:
+            from annotation_manager import set_annotation_review_status
+            self._run_op(
+                'Yorum durumu güncelleme',
+                set_annotation_review_status,
+                tab.path,
+                output,
+                page_idx,
+                xref,
+                status_code,
+                author=self.preferences.comment_author,
+                password=tab.password,
+            )
+
+    def _merge_annotations_from_sidebar(self, tab=None):
+        if not self.ensure_pro():
+            return
+        tab = tab or self.require()
+        if not tab:
+            return
+        incoming, _ = QFileDialog.getOpenFileName(
+            self,
+            tr('Yorumları Başka PDF ile Birleştir…'),
+            str(Path(tab.path).resolve().parent),
+            'PDF (*.pdf)',
+        )
+        if not incoming:
+            return
+        if Path(incoming).resolve() == Path(tab.path).resolve():
+            QMessageBox.warning(self, tr('Yorum birleştirme'), tr('Farklı bir kaynak PDF seçin.'))
+            return
+        output = self._prepare_safe_save('Yorum birleştirme', '_birlesik')
+        if not output:
+            return
+        from annotation_manager import merge_annotations_from_pdf
+        try:
+            report = self._run_in_worker(
+                'Yorum birleştirme',
+                merge_annotations_from_pdf,
+                tab.path,
+                incoming,
+                output,
+                base_password=tab.password,
+            )
+            pending = self._pending_inplace
+            out_path = str(report['output'])
+            if str(output) in pending:
+                original = pending.pop(str(output))
+                self._pending_backups.pop(str(output), None)
+                self._commit_inplace(original, out_path, 'Yorum birleştirme')
+            else:
+                self.open_path(out_path)
+            msg = (
+                f"+{report['added_roots']} not/açıklama, "
+                f"+{report['added_replies']} yanıt, "
+                f"{report['updated_statuses']} durum, "
+                f"{len(report['conflicts'])} çatışma"
+            )
+            self.statusBar().showMessage(f"{tr('Yorum birleştirme')} — {msg}")
+            QMessageBox.information(self, tr('Yorum birleştirme'), msg)
+        except Exception as exc:
+            self._pending_inplace.pop(str(output), None)
+            self._pending_backups.pop(str(output), None)
+            QMessageBox.critical(self, tr('Yorum birleştirme'), str(exc))
 
     def _delete_annotation_from_sidebar(self, tab, page_idx: int, xref: int):
         if not self.ensure_pro():
             return
         if QMessageBox.question(self, 'Yorumu Sil', 'Seçili açıklama kalıcı olarak silinsin mi?') != QMessageBox.StandardButton.Yes:
             return
-        output = self._edit_output(tab.path)
+        output = self._prepare_safe_save('Yorum silme', '_yorum')
         if output:
             from annotation_manager import delete_annotation
             self._run_op('Yorum silme', delete_annotation, tab.path, output, page_idx, xref, password=tab.password)
@@ -2047,12 +2215,16 @@ class MainWindow(QMainWindow):
             self,
             'Yorum Özetini Dışa Aktar',
             str(Path(tab.path).with_suffix('.yorumlar.md')),
-            'Markdown (*.md);;Metin (*.txt);;CSV (*.csv)',
+            'Markdown (*.md);;Metin (*.txt);;CSV (*.csv);;JSON (*.json)',
         )
         if not path:
             return
         suf = Path(path).suffix.lower().lstrip('.')
-        fmt = suf if suf in {'md', 'txt', 'csv'} else ('csv' if 'CSV' in selected_filter else ('txt' if 'Metin' in selected_filter else 'md'))
+        fmt = suf if suf in {'md', 'txt', 'csv', 'json'} else (
+            'json' if 'JSON' in selected_filter else (
+                'csv' if 'CSV' in selected_filter else ('txt' if 'Metin' in selected_filter else 'md')
+            )
+        )
         try:
             from annotation_manager import export_annotations_summary
             saved = export_annotations_summary(tab.path, path, fmt=fmt, password=tab.password)
@@ -2159,6 +2331,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         add(file_menu, 'Kaydet (otomatik)', self.save_notice, 'Ctrl+S')
         add(file_menu, 'Farklı kaydet / Dışa aktar…', self.save_as, 'Ctrl+Shift+S')
+        add(file_menu, 'Yedekten geri yükle…', self.restore_from_backup)
         export = file_menu.addMenu(command_icon('export'), 'Dışa aktar')
         self._export_submenu = export
         add(export, 'Tüm biçimler…', self.save_as)
@@ -2221,6 +2394,8 @@ class MainWindow(QMainWindow):
         add(forms, 'Form doldur…', self.fill_pdf_form, icon_key='edit')
         add(forms, 'Gelişmiş form verisi ve toplu üretim…', self.batch_forms_dialog, icon_key='table')
         add(forms, 'Görsel imza ekle…', lambda: self.place_pdf_tool('signature'), icon_key='signature')
+        forms.addSeparator()
+        add(forms, 'Sertifikalar ve dijital imza…', self.show_certificates)
         annotations = bar.addMenu('Açıklamalar')
         add(annotations, 'Damga ekle…', lambda: self.place_pdf_tool('stamp'), icon_key='stamp')
         add(annotations, 'Vektör şekil ve çizim ekle…', self.add_vector_shape)
@@ -2254,6 +2429,7 @@ class MainWindow(QMainWindow):
         add(review, 'PDF içinde ara', self.find_text, 'Ctrl+F')
         add(review, 'Klasörde toplu ara…', self.batch_search)
         add(review, 'İki PDF karşılaştır…', self.compare_two)
+        add(review, 'Yorumları Başka PDF ile Birleştir…', self._merge_annotations_from_sidebar)
 
         security = bar.addMenu('Güvenlik')
         add(security, 'Belge Otopsisi', self.audit_active)
@@ -2264,6 +2440,9 @@ class MainWindow(QMainWindow):
         add(security, 'PDF parola koruması…', self.protect)
         security.addSeparator()
         add(security, 'Seçili alanı kalıcı karart…', self.redact_selection)
+        add(security, 'Redaksiyon önizlemesini aç/kapat', self.toggle_redaction_preview)
+        add(security, 'İşaretli redaksiyonları uygula…', self.apply_staged_redactions)
+        add(security, 'Redaksiyon işaretlerini temizle', self.clear_staged_redactions)
         add(security, 'Akıllı PII otomatik karartma…', self.auto_redact_pii_dialog)
         add(security, 'Belge üstverisini temizle…', self.clear_metadata)
         security.addSeparator()
@@ -2735,7 +2914,7 @@ class MainWindow(QMainWindow):
         title='Metin değiştirme önerisi' if kind=='replacement' else 'Metne not ekle'
         value,ok=QInputDialog.getMultiLineText(self,title,'Not veya önerilen metin:', '')
         if not ok or not value.strip():return
-        output=self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem+'_not.pdf')))
+        output=self._prepare_safe_save(title, '_not')
         if output:
             from context_tools import add_selection_note
             self._run_op(title,add_selection_note,tab.path,output,page,box,value,kind,password=tab.password)
@@ -2746,7 +2925,7 @@ class MainWindow(QMainWindow):
         if not tab:return
         title,ok=QInputDialog.getText(self,'Yer imi ekle','Yer imi başlığı:',text=f'Sayfa {page+1}')
         if not ok or not title.strip():return
-        output=self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem+'_yerimi.pdf')))
+        output=self._prepare_safe_save('Yer imi ekle', '_yerimi')
         if output:
             from context_tools import add_selection_bookmark
             self._run_op('Yer imi ekle',add_selection_bookmark,tab.path,output,page,title,password=tab.password)
@@ -2833,14 +3012,8 @@ class MainWindow(QMainWindow):
             QApplication.focusWidget().selectAll();return
         tab=self.require()
         if not tab:return
-        words=tab.page_words(tab.index)
-        if not words:return
-        label=tab.page_labels[tab.index]
-        label._fixed_rects=[]
-        a=words[0]; b=words[-1]
-        label.start=((a[0]+a[2])/2,(a[1]+a[3])/2)
-        label.end=((b[0]+b[2])/2,(b[1]+b[3])/2)
-        label._select()
+        if not tab.select_all_on_page():
+            self.statusBar().showMessage(tr('Bu sayfada seçilebilir metin bulunamadı.'))
 
     @requires_pro
     def paste_clipboard_at(self,tab,page,x,y):
@@ -2962,22 +3135,192 @@ class MainWindow(QMainWindow):
 
     @requires_pro
     def redact_selection(self):
-        data=self._selected_rects()
-        if not data:return
-        tab,page,box,rects=data
-        response=QMessageBox.warning(self,'Kalıcı karartma',
-           'Bu işlem seçilen alanla kesişen PDF içeriğini kalıcı olarak kaldırır. '
-           'Değişiklik mevcut PDF dosyasının üzerine kaydedilir. Devam edilsin mi?',
-           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        if response != QMessageBox.StandardButton.Yes:return
-        output=self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem+'_karartildi.pdf')))
-        if output:
-            pages = getattr(tab, 'selection_pages', None) or {}
-            if len(pages) > 1:
-                page_rects = {p: pr[1] for p, pr in pages.items() if pr and pr[1]}
-                self._run_op('Kalıcı karartma', redact_areas, tab.path, output, page_rects, password=tab.password)
+        data = self._selected_rects()
+        if not data:
+            return
+        tab, page, _box, rects = data
+        pages = getattr(tab, 'selection_pages', None) or {}
+        if len(pages) > 1:
+            raw_page_rects = {int(p): list(pr[1]) for p, pr in pages.items() if pr and pr[1]}
+        else:
+            raw_page_rects = {int(page): list(rects)} if rects else {}
+        if not raw_page_rects:
+            return
+        try:
+            safe_map = compute_safe_redaction_rects(
+                tab.path, raw_page_rects, password=tab.password, preserve_neighbors=True
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, tr('Redaksiyon işaretlenemedi'), str(exc))
+            return
+        if not safe_map:
+            QMessageBox.information(self, tr('Redaksiyon'), tr('Karartılacak geçerli metin alanı bulunamadı.'))
+            return
+        sel_text = str(tab.selection[1] or '') if tab.selection else ''
+        texts_map = {int(p): sel_text for p in safe_map}
+        added = tab.add_redaction_marks(safe_map, texts_map)
+        tab.selection = None
+        tab.selection_pages = {}
+        tab.hide_floating_bar()
+        for lbl in getattr(tab, 'page_labels', ()):
+            lbl._fixed_rects = []
+            lbl._external_rects = []
+            lbl.start = lbl.end = None
+            lbl.update()
+        total = tab.pending_redaction_count()
+        self.statusBar().showMessage(
+            tr('Redaksiyon işaretlendi — Önizle ve Uygula ile yeni güvenli kopya oluşturun') + f' ({total})'
+        )
+        if added > 0 and hasattr(self, 'notify'):
+            self.notify(
+                tr('Redaksiyon işaretlendi'),
+                tr(f'{total} alan önizleme ve uygulama için hazır.'),
+                kind='info',
+            )
+
+    def toggle_redaction_preview(self):
+        tab = self.require()
+        if not tab or tab.pending_redaction_count() <= 0:
+            return
+        tab.set_redaction_preview(not tab.redaction_preview_mode)
+
+    def clear_staged_redactions(self):
+        tab = self.require()
+        if not tab:
+            return
+        tab.clear_redaction_marks()
+        self.statusBar().showMessage(tr('Redaksiyon işaretleri temizlendi'))
+
+    @requires_pro
+    def apply_staged_redactions(self):
+        tab = self.require()
+        if not tab:
+            return
+        if tab.pending_redaction_count() <= 0:
+            QMessageBox.information(
+                self,
+                tr('Redaksiyon'),
+                tr('Önce metin seçip "Seçili alanı kalıcı karart…" ile redaksiyon alanı işaretleyin.'),
+            )
+            return
+        from redaction_dialog import RedactionApplyDialog
+        dlg = RedactionApplyDialog(tab, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            dlg.deleteLater()
+            return
+        use_new_copy = dlg.use_new_copy()
+        out_path = dlg.output_path()
+        scrub_hidden = dlg.scrub_hidden()
+        do_verify = dlg.verify_output()
+        dlg.deleteLater()
+
+        rects_map = tab.pending_redaction_rects_map()
+        if not rects_map:
+            return
+        removed_terms = list({
+            str(it.get("text") or "").strip()
+            for items in tab.pending_redactions.values()
+            for it in items
+            if len(str(it.get("text") or "").strip()) >= 3
+        })
+        if not use_new_copy:
+            answer = QMessageBox.warning(
+                self,
+                tr('Kalıcı karartma'),
+                tr(
+                    'Bu işlem seçilen alanla kesişen PDF içeriğini kalıcı olarak kaldırır. '
+                    'Değişiklik mevcut PDF dosyasının üzerine kaydedilir. Devam edilsin mi?'
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            output = self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem + '_karartildi.pdf')))
+            if not output:
+                return
+            src_path = tab.path
+            src_pw = tab.password
+            try:
+                result_path = self._run_in_worker(
+                    'Kalıcı karartma',
+                    redact_areas,
+                    src_path,
+                    output,
+                    rects_map,
+                    password=src_pw,
+                    preserve_neighbors=True,
+                    remove_intersecting_annots=scrub_hidden,
+                    scrub_metadata=scrub_hidden,
+                )
+                verify_report = None
+                if do_verify:
+                    verify_report = verify_redaction_output(
+                        str(result_path),
+                        rects_map,
+                        removed_terms=removed_terms,
+                        password=src_pw,
+                        expect_scrubbed_metadata=scrub_hidden,
+                    )
+                self._pending_inplace.pop(output, None)
+                self._commit_inplace(src_path, str(result_path), 'Kalıcı karartma')
+                if verify_report and not verify_report['ok']:
+                    QMessageBox.warning(
+                        self,
+                        tr('Redaksiyon doğrulama uyarısı'),
+                        '\n'.join(verify_report['issues']),
+                    )
+                elif hasattr(self, 'notify'):
+                    msg = tr('Redaksiyon uygulandı ve bağımsız motorlarla doğrulandı.') if do_verify else tr('Redaksiyon uygulandı.')
+                    self.notify(tr('Kalıcı karartma tamamlandı'), msg, kind='success', path=src_path, allow_open=False)
+            except Exception as exc:
+                self._pending_inplace.pop(output, None)
+                try:
+                    Path(output).unlink(missing_ok=True)
+                except OSError:
+                    pass
+                QMessageBox.critical(self, tr('Kalıcı karartma başarısız'), str(exc))
+            return
+
+        # Default safe mode: create a new copy, keep source untouched
+        try:
+            saved = self._run_in_worker(
+                'Kalıcı karartma',
+                redact_areas,
+                tab.path,
+                out_path,
+                rects_map,
+                password=tab.password,
+                preserve_neighbors=True,
+                remove_intersecting_annots=scrub_hidden,
+                scrub_metadata=scrub_hidden,
+            )
+            verify_report = None
+            if do_verify:
+                verify_report = verify_redaction_output(
+                    str(saved),
+                    rects_map,
+                    removed_terms=removed_terms,
+                    password=tab.password,
+                    expect_scrubbed_metadata=scrub_hidden,
+                )
+            tab.clear_redaction_marks()
+            self.open_path(str(saved), password=tab.password)
+            if verify_report and not verify_report['ok']:
+                QMessageBox.warning(
+                    self,
+                    tr('Redaksiyon doğrulama uyarısı'),
+                    '\n'.join(verify_report['issues']),
+                )
             else:
-                self._run_op('Kalıcı karartma', redact_area, tab.path, output, page, box, password=tab.password)
+                msg = Path(str(saved)).name
+                if do_verify:
+                    msg += ' — ' + tr('bağımsız doğrulama geçti')
+                self.statusBar().showMessage(tr('Güvenli karartılmış kopya oluşturuldu') + f': {msg}')
+                if hasattr(self, 'notify'):
+                    self.notify(tr('Kalıcı karartma tamamlandı'), msg, kind='success', path=str(saved), allow_open=False)
+        except Exception as exc:
+            QMessageBox.critical(self, tr('Kalıcı karartma başarısız'), str(exc))
 
     @requires_pro
     def insert_image(self):
@@ -3081,11 +3424,44 @@ class MainWindow(QMainWindow):
         if path:
             self.open_path(path)
 
+    def _prompt_pdf_password(self, path: str, *, initial_wrong: bool = False, max_attempts: int = 5) -> str | None:
+        """Prompt for an encrypted PDF password with bounded, localized retries."""
+        import fitz
+
+        for attempt in range(1, max_attempts + 1):
+            if attempt == 1 and not initial_wrong:
+                prompt = tr('Belgenin parolasını girin:')
+            else:
+                prompt = (
+                    tr('Parola hatalı. Lütfen tekrar deneyin veya İptal ile çıkın:')
+                    + f' ({attempt}/{max_attempts})'
+                )
+            pw, ok = QInputDialog.getText(
+                self, tr('PDF Parolası'), prompt, QLineEdit.EchoMode.Password
+            )
+            if not ok:
+                return None
+            valid = False
+            try:
+                with fitz.open(path) as probe:
+                    valid = (not probe.needs_pass) or bool(probe.authenticate(pw))
+            except Exception:
+                valid = False
+            if valid:
+                return pw
+            self.statusBar().showMessage(tr('PDF parolası hatalı; yeniden deneyin.'))
+        QMessageBox.warning(
+            self,
+            tr('PDF açılamadı'),
+            tr('Parola birden fazla kez hatalı girildi. Dosya açılamadı.'),
+        )
+        return None
+
     @requires_pro
     def open_path(self, path, password=None):
         source = Path(path).expanduser().resolve()
         if not source.is_file():
-            QMessageBox.warning(self, 'PDF açılamadı', tr('Dosya bulunamadı veya erişilemiyor.'))
+            QMessageBox.warning(self, tr('PDF açılamadı'), tr('Dosya bulunamadı veya erişilemiyor.'))
             return
         path = str(source)
         for index in range(1, self.tabs.count()):
@@ -3105,19 +3481,43 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
             if not encrypted:
-                QMessageBox.critical(self, 'PDF açılamadı', str(opening_error))
+                from production_recovery import find_recovery_copies
+                valid_rec: Path | None = None
+                for cand in find_recovery_copies(source):
+                    try:
+                        import fitz as _fitz_rec
+                        with _fitz_rec.open(str(cand)) as rdoc:
+                            if rdoc.is_pdf and rdoc.page_count >= 1:
+                                valid_rec = cand
+                                break
+                    except Exception:
+                        continue
+                if valid_rec is not None:
+                    ans = QMessageBox.question(
+                        self,
+                        tr('PDF açılamadı'),
+                        tr('Bozuk veya okunamayan PDF için doğrulanmış bir kurtarma kopyası bulundu. Kurtarma kopyası yeni sekmede açılsın mı? (Kaynak dosya değiştirilmez)')
+                        + f'\n\n{valid_rec.name}',
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.Yes,
+                    )
+                    if ans == QMessageBox.StandardButton.Yes:
+                        return self.open_path(str(valid_rec), password=password)
+                    return None
+                QMessageBox.critical(self, tr('PDF açılamadı'), tr(str(opening_error)))
                 return
-            pw, ok = QInputDialog.getText(self, tr('PDF Parolası'), tr('Belgenin parolasını girin:'), QLineEdit.EchoMode.Password)
-            if not ok:
+            pw = self._prompt_pdf_password(path, initial_wrong=bool(password))
+            if pw is None:
                 return
             try:
                 tab = DocumentTab(path, pw, parent=self, preferences=self.preferences)
             except Exception as exc:
-                QMessageBox.critical(self, 'PDF açılamadı', str(exc))
+                QMessageBox.critical(self, tr('PDF açılamadı'), tr(str(exc)))
                 return
         # Double click now selects a word; use context menu to edit it.
         def _on_tab_zoom_changed(value, t=tab):
             self.preference_store.remember_view(t.path, t.index, value, len(t.pdf))
+            self._schedule_session_checkpoint()
             if self.current() is t:
                 self.refresh()
 
@@ -3127,34 +3527,48 @@ class MainWindow(QMainWindow):
         tab.remove_requested.connect(self.remove_selection)
         tab.paste_requested.connect(lambda i,x,y,t=tab: self.paste_clipboard_at(t,i,x,y))
         tab.context_requested.connect(lambda action,i,x,y,t=tab: self._context_action(t,action,i,x,y))
-        def _on_tab_text_selected(_i, text, _payload, t=tab):
+        def _on_tab_text_selected(page, text, _payload, t=tab):
             if not text:
-                self.statusBar().showMessage('Metin seçmek için fareyle sürükleyin')
+                self.statusBar().showMessage(tr('Metin seçmek için fareyle sürükleyin'))
                 return
+            word_count = len(text.split())
             pages = getattr(t, 'selection_pages', None) or {}
             if len(pages) > 1:
                 p_lo, p_hi = min(pages) + 1, max(pages) + 1
                 self.statusBar().showMessage(
-                    f'Sayfa {p_lo}–{p_hi} ({len(text)} karakter) seçildi — Ctrl+C kopyala'
+                    f"{tr('Sayfa')} {p_lo}–{p_hi} • {word_count} {tr('kelime')} "
+                    f"({len(text)} {tr('karakter')}) {tr('seçildi')} — {tr('Ctrl+C kopyala • Esc temizle')}"
+                )
+            elif getattr(t, '_selection_is_full_page', False):
+                self.statusBar().showMessage(
+                    f"{tr('Sayfa')} {page + 1} ({tr('tüm sayfa')}) • {word_count} {tr('kelime')} "
+                    f"({len(text)} {tr('karakter')}) {tr('seçildi')} — {tr('Ctrl+C kopyala • Esc temizle')}"
                 )
             else:
                 self.statusBar().showMessage(
-                    f'{len(text)} karakter seçildi — Ctrl+C kopyala, Ctrl+X kes, Ctrl+V yapıştır'
+                    f"{tr('Sayfa')} {page + 1} • {word_count} {tr('kelime')} "
+                    f"({len(text)} {tr('karakter')}) {tr('seçildi')} — {tr('Ctrl+C kopyala • Esc temizle')}"
                 )
 
         tab.text_selected.connect(_on_tab_text_selected)
         def _on_tab_active_page_changed(i, t=tab):
             self.preference_store.remember_view(t.path, i, t.zoom, len(t.pdf))
+            self._schedule_session_checkpoint()
             if self.current() is t:
                 self.refresh()
 
         tab.active_page_changed.connect(_on_tab_active_page_changed)
+        tab.redaction_apply_requested.connect(self.apply_staged_redactions)
         tab.bookmarks_edit_requested.connect(self.edit_bookmarks_dialog)
         tab.thumb_action_requested.connect(
             lambda action, page, pages, t=tab: self._handle_thumb_action(t, action, page, pages)
         )
         tab._thumb_signal_connected = True
         tab.annotation_edit_requested.connect(lambda p,x,c,t=tab: self._edit_annotation_from_sidebar(t,p,x,c))
+        tab.annotation_update_requested.connect(lambda p,x,c,t=tab: self._edit_annotation_from_sidebar(t,p,x,c,direct_text=c))
+        tab.annotation_reply_requested.connect(lambda p,x,r,t=tab: self._reply_annotation_from_sidebar(t,p,x,r))
+        tab.annotation_status_requested.connect(lambda p,x,s,t=tab: self._set_annotation_status_from_sidebar(t,p,x,s))
+        tab.annotations_merge_requested.connect(lambda t=tab: self._merge_annotations_from_sidebar(t))
         tab.annotation_delete_requested.connect(lambda p,x,t=tab: self._delete_annotation_from_sidebar(t,p,x))
         tab.annotations_export_requested.connect(lambda t=tab: self._export_annotations_from_sidebar(t))
         tab.attachment_add_requested.connect(lambda t=tab: self._add_attachment_from_sidebar(t))
@@ -3183,6 +3597,11 @@ class MainWindow(QMainWindow):
             self.preference_store.remember_view(tab.path, tab.index, tab.zoom, len(tab.pdf))
         self.home.refresh_recent()
         self.refresh()
+        self._checkpoint_open_session()
+        from production_recovery import find_recovery_copies
+        rec_list = find_recovery_copies(source)
+        if rec_list:
+            self.statusBar().showMessage(f"{tr('Çökme kurtarma kopyası algılandı')}: {rec_list[0].name}", 6000)
         return tab
 
     def close_tab(self, index):
@@ -3407,12 +3826,21 @@ class MainWindow(QMainWindow):
                 pct = int(round(((tab.index + 1) / total_pg) * 100))
                 words = self._estimate_word_count(tab)
                 mins = max(1, round(words / 200)) if words > 0 else 1
-                sec_badge = '🔒 Şifreli' if tab.password else '✓ Yerel'
-                self.doc_stats_label.setText(f'Sayfa {tab.index + 1}/{total_pg} (%{pct})  •  ~{mins} dk  •  {sec_badge}')
+                sec_badge = f"🔒 {tr('Şifreli')}" if tab.password else f"✓ {tr('Yerel')}"
+                self.doc_stats_label.setText(
+                    f"{tr('Sayfa')} {tab.index + 1}/{total_pg} (%{pct})  •  ~{mins} {tr('dk')}  •  {sec_badge}"
+                )
             else:
                 self.doc_stats_label.setText('')
+        if hasattr(self, 'search_count_label'):
+            if tab is not None and tab.matches and tab.match_index >= 0:
+                self.search_count_label.setText(f'{tab.match_index + 1}/{len(tab.matches)}')
+            elif tab is not None and tab.search_term and not tab.matches:
+                self.search_count_label.setText('0/0')
+            else:
+                self.search_count_label.setText('')
         if tab:
-            self.statusBar().showMessage(f'{Path(tab.path).name} · Sayfa {tab.index+1}/{len(tab.pdf)}')
+            self.statusBar().showMessage(f"{Path(tab.path).name} · {tr('Sayfa')} {tab.index+1}/{len(tab.pdf)}")
             if hasattr(self, 'hand_action'):
                 self.hand_action.blockSignals(True)
                 self.hand_action.setChecked(tab.interaction_mode == 'hand')
@@ -3480,6 +3908,19 @@ class MainWindow(QMainWindow):
             tab.fit_width()
             self.refresh()
 
+    def _on_search_text_changed(self, text: str):
+        if text.strip():
+            return
+        if hasattr(self, 'search_count_label'):
+            self.search_count_label.setText('')
+        tab = self.current()
+        if tab is not None and (tab.matches or tab.search_term):
+            tab.search_term = ''
+            tab.matches = []
+            tab.match_index = -1
+            tab.last_search_meta = None
+            tab.show_search_hits()
+
     def find_text(self):
         tab = self.require()
         if not tab:
@@ -3492,25 +3933,90 @@ class MainWindow(QMainWindow):
         if tab.search_term == term and tab.matches:
             self.next_match()
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            found = search_document(tab.path, term, tab.password)
-        except Exception as exc:
-            QMessageBox.warning(self, 'Arama hatası', str(exc))
+        if self._op_busy:
+            self.statusBar().showMessage(tr('Başka bir işlem sürüyor…'))
             return
-        finally:
-            QApplication.restoreOverrideCursor()
+        progress = {'done': 0, 'total': len(tab.pdf), 'hits': 0}
+
+        def _on_progress(done: int, total: int, hits: int):
+            progress['done'] = done
+            progress['total'] = total
+            progress['hits'] = hits
+
+        def _update_progress_ui():
+            d, tot, hits = progress['done'], progress['total'], progress['hits']
+            if tot > 0:
+                self.search_count_label.setText(f'{d}/{tot}')
+                self.statusBar().showMessage(f"{tr('Aranıyor…')} {d}/{tot} ({hits})")
+
+        try:
+            meta = self._run_in_worker(
+                'Arama',
+                search_document_detailed,
+                tab.path,
+                term,
+                tab.password,
+                progress_cb=_on_progress,
+                on_tick=_update_progress_ui,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, tr('Arama hatası'), tr(str(exc)))
+            return
+        found = meta['matches']
         tab.search_term = term
         tab.matches = found
         tab.match_index = -1
+        tab.last_search_meta = meta
         tab.show_search_hits()
         if found:
             self.next_match()
+            return
+        self.search_count_label.setText('0/0')
+        toasts = getattr(self, 'toasts', None)
+        if meta.get('is_fully_scanned'):
+            msg = (
+                f'“{term}” — {tr("sonuç bulunamadı")}. '
+                f'{tr("Bu PDF taranmış görünüyor (metin katmanı yok); arama için OCR önerilir.")}'
+            )
+            self.statusBar().showMessage(msg, 10000)
+            if toasts is not None:
+                toasts.show_toast(
+                    tr('Arama'),
+                    msg,
+                    actions=[(tr('Tarama ve OCR'), self.ocr_document)],
+                    kind='info',
+                    timeout_ms=8000,
+                )
+        elif meta.get('needs_ocr_hint'):
+            tl = meta['textless_pages']
+            tot = meta['total_pages']
+            msg = (
+                f'“{term}” — {tr("sonuç bulunamadı")}. '
+                f'{tl}/{tot} {tr("sayfada metin katmanı yok (OCR gerekebilir).")}'
+            )
+            self.statusBar().showMessage(msg, 10000)
+            if toasts is not None:
+                toasts.show_toast(
+                    tr('Arama'),
+                    msg,
+                    actions=[(tr('Tarama ve OCR'), self.ocr_document)],
+                    kind='info',
+                    timeout_ms=8000,
+                )
         else:
-            self.statusBar().showMessage(f'“{term}” bulunamadı. Taranmış PDF için OCR gerekebilir.', 10000)
-            QMessageBox.information(self, 'Arama',
-                f'“{term}” için sonuç yok.\n\nBelge taranmış görüntüyse OCR gereklidir. '
-                'PDF\'de metin seçilemiyorsa yerleşik arama da sonuç vermez.')
+            msg = f'“{term}” — {tr("sonuç bulunamadı")}.'
+            self.statusBar().showMessage(msg, 8000)
+            if toasts is not None:
+                toasts.show_toast(tr('Arama'), msg, kind='info', timeout_ms=4500)
+
+    def _update_match_status(self, tab):
+        self.search_count_label.setText(f'{tab.match_index + 1}/{len(tab.matches)}')
+        msg = f"{tr('Eşleşme')} {tab.match_index + 1}/{len(tab.matches)} — {tr('Sayfa')} {tab.index + 1}"
+        meta = getattr(tab, 'last_search_meta', None) or {}
+        tl = int(meta.get('textless_pages', 0) or 0)
+        if tl > 0:
+            msg += f" ({tl} {tr('taranmış sayfa atlandı')})"
+        self.statusBar().showMessage(msg)
 
     def next_match(self):
         tab = self.require()
@@ -3520,31 +4026,54 @@ class MainWindow(QMainWindow):
             self.find_text()
             return
         if not tab.matches:
-            self.find_text()
             return
         tab.match_index = (tab.match_index + 1) % len(tab.matches)
         tab.jump_to_match(tab.match_index)
         self.refresh()
-        self.statusBar().showMessage(f'Eşleşme {tab.match_index+1}/{len(tab.matches)} — sayfa {tab.index+1}')
+        self._update_match_status(tab)
 
     def prev_match(self):
         tab = self.require()
         if not tab:
             return
-        if tab.search_term != self.search_box.text().strip() or not tab.matches:
+        if tab.search_term != self.search_box.text().strip():
             self.find_text()
+            return
+        if not tab.matches:
             return
         tab.match_index = (tab.match_index - 1) % len(tab.matches)
         tab.jump_to_match(tab.match_index)
         self.refresh()
-        self.statusBar().showMessage(f'Eşleşme {tab.match_index+1}/{len(tab.matches)} — sayfa {tab.index+1}')
+        self._update_match_status(tab)
 
     def _output(self, suggested):
         # Yalnızca yeni belge üretme işlemleri (birleştir, görsellerden PDF, şifreli kopya).
         output, _ = QFileDialog.getSaveFileName(self, 'Yeni PDF oluştur', suggested, 'PDF (*.pdf)')
         return output
 
-    def _edit_output(self, suggested):
+    def _resolve_external_conflict(self, tab, title: str) -> str:
+        """Ask how to proceed when a PDF changed externally on disk after opening."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(tr('Çatışma Algılandı') + f" — {tr(title)}")
+        box.setText(
+            tr('Bu PDF açıldıktan sonra diskte başka bir işlem tarafından değiştirilmiş.')
+            + '\n'
+            + Path(tab.path).name
+        )
+        btn_copy = box.addButton(tr('Yeni kopya olarak kaydet'), QMessageBox.ButtonRole.AcceptRole)
+        btn_backup = box.addButton(tr('Yedekle ve üzerine yaz'), QMessageBox.ButtonRole.DestructiveRole)
+        btn_cancel = box.addButton(tr('İptal'), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(btn_copy)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is btn_copy:
+            return 'new_copy'
+        if clicked is btn_backup:
+            return 'backup_inplace'
+        return 'cancel'
+
+    def _edit_output(self, suggested, *, _conflict_checked: bool = False):
         """PDF düzeltmelerinde kullanıcıya farklı kaydet sorulmaz.
 
         İşlem önce kaynakla aynı klasördeki geçici bir PDF'ye yazılır.
@@ -3553,6 +4082,28 @@ class MainWindow(QMainWindow):
         tab = self.current()
         if tab is None:
             return None
+        if not _conflict_checked and hasattr(tab, 'has_external_modification') and tab.has_external_modification():
+            choice = self._resolve_external_conflict(tab, 'Kaydetme')
+            if choice == 'cancel':
+                return None
+            if choice == 'new_copy':
+                from safe_save_dialog import default_copy_path
+                return default_copy_path(tab.path, '_catisma_kopyasi')
+            if choice == 'backup_inplace':
+                from safe_save_dialog import create_verified_backup
+                try:
+                    backup = create_verified_backup(tab.path)
+                except Exception as exc:
+                    QMessageBox.critical(
+                        self,
+                        tr('Yedek oluşturulamadı'),
+                        f'{exc}\n' + tr('Kaynak dosya korundu ve değiştirilmedi') + f': {Path(tab.path).name}',
+                    )
+                    return None
+                output = self._edit_output(suggested, _conflict_checked=True)
+                if output:
+                    self._pending_backups[str(output)] = str(backup)
+                return output
         source = Path(tab.path).resolve()
         if not os.access(source, os.W_OK):
             QMessageBox.warning(self, 'Salt okunur dosya', 'PDF değiştirilemiyor: dosya yazmaya kapalı.')
@@ -3567,8 +4118,96 @@ class MainWindow(QMainWindow):
         self._pending_inplace[output] = str(source)
         return output
 
+    def _prepare_safe_save(self, title: str, suffix: str = '_kopya') -> str | None:
+        """Show explicit save target dialog defaulting to a safe new copy or verified backup."""
+        tab = self.current()
+        if tab is None:
+            return None
+        ext_conflict = bool(hasattr(tab, 'has_external_modification') and tab.has_external_modification())
+        from safe_save_dialog import SaveTargetDialog, create_verified_backup, default_copy_path
+        dlg_kwargs = {'suffix': suffix, 'parent': self}
+        if ext_conflict:
+            dlg_kwargs['external_conflict'] = True
+        dlg = SaveTargetDialog(tab.path, title, **dlg_kwargs)
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return None
+            mode = dlg.save_mode()
+            copy_path = dlg.copy_path()
+        finally:
+            dlg.deleteLater()
+        if mode == 'new_copy':
+            return copy_path
+        if ext_conflict:
+            choice = self._resolve_external_conflict(tab, title)
+            if choice == 'cancel':
+                return None
+            if choice == 'new_copy':
+                return copy_path or default_copy_path(tab.path, '_catisma_kopyasi')
+            mode = 'backup_inplace'
+        if mode == 'backup_inplace':
+            try:
+                backup = create_verified_backup(tab.path)
+            except Exception as exc:
+                QMessageBox.critical(
+                    self,
+                    tr('Yedek oluşturulamadı'),
+                    f'{exc}\n' + tr('Kaynak dosya korundu ve değiştirilmedi') + f': {Path(tab.path).name}',
+                )
+                return None
+            output = self._edit_output(tab.path, _conflict_checked=True)
+            if not output:
+                return None
+            self._pending_backups[str(output)] = str(backup)
+            return output
+        return self._edit_output(tab.path, _conflict_checked=True)
+
+    def _run_in_worker(self, title, function, *args, on_tick=None, **kwargs):
+        """Run a blocking PDF job in a background thread while keeping Qt painting responsive."""
+        self._op_busy = True
+        self.op_progress.show()
+        self.statusBar().showMessage(f"{tr(title)} — {tr('işleniyor…')}")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        done = threading.Event()
+        box: dict[str, object] = {}
+        t0 = time.perf_counter()
+
+        def _worker():
+            try:
+                box['value'] = function(*args, **kwargs)
+            except BaseException as exc:
+                box['error'] = exc
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=_worker, daemon=True, name='quantoria-op-worker')
+        thread.start()
+        ok = False
+        try:
+            while not done.is_set():
+                if callable(on_tick):
+                    on_tick()
+                QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents, 30)
+                done.wait(0.015)
+            if callable(on_tick):
+                on_tick()
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents, 15)
+            if 'error' in box:
+                raise box['error']  # type: ignore[misc]
+            ok = True
+            return box.get('value')
+        finally:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self._last_op_metrics = {'title': title, 'elapsed_ms': elapsed_ms, 'ok': ok}
+            QApplication.restoreOverrideCursor()
+            self.op_progress.hide()
+            self._op_busy = False
+
     def _run_op(self, title, function, *args, **kwargs):
         if not self.ensure_pro():
+            return
+        if self._op_busy:
+            self.statusBar().showMessage(tr('Başka bir işlem sürüyor…'))
             return
         self.stop_reading()
         if function in {add_note, annotate_selection} or getattr(function, '__name__', '') == 'add_selection_note':
@@ -3576,22 +4215,75 @@ class MainWindow(QMainWindow):
         pending = self._pending_inplace
         output = next((str(arg) for arg in args if isinstance(arg, (str, Path)) and
                        str(arg) in pending), None)
+        tab = self.current()
+        source_path = Path(tab.path).resolve() if tab is not None and getattr(tab, 'path', None) else None
+        pre_digest = None
+        if source_path is not None and source_path.is_file():
+            try:
+                from production_recovery import digest as _file_digest
+                pre_digest = _file_digest(source_path)
+            except OSError:
+                pre_digest = None
+        copy_target: Path | None = None
+        copy_existed = False
+        if output is None:
+            for arg in args:
+                if isinstance(arg, (str, Path)) and str(arg).lower().endswith('.pdf'):
+                    cand = Path(arg).resolve()
+                    if source_path is None or cand != source_path:
+                        copy_target = cand
+                        copy_existed = cand.exists()
+        backup_path = None
+        op_title = tr(title)
         try:
-            result = function(*args, **kwargs)
+            result = self._run_in_worker(title, function, *args, **kwargs)
+            elapsed_ms = float((self._last_op_metrics or {}).get('elapsed_ms', 0.0))
+            elapsed_suffix = f' ({elapsed_ms / 1000.0:.1f} s)' if elapsed_ms >= 500.0 else ''
+            done_title = f"{op_title} — {tr('Tamamlandı')}"
             if output is None:
                 self.open_path(str(result))
-                self.statusBar().showMessage(f'{title} tamamlandı: {result}')
-                self.notify(f'{title} tamamlandı', Path(str(result)).name, path=result, allow_open=False)
+                msg = f'{done_title}: {Path(str(result)).name}{elapsed_suffix}'
+                if source_path is not None and Path(str(result)).resolve() != source_path:
+                    msg += ' — ' + tr('Kaynak dosya korundu')
+                self.statusBar().showMessage(msg)
+                self.notify(done_title, msg, path=result, allow_open=False)
                 return
             original = pending.pop(output)
+            backup_path = self._pending_backups.pop(output, None)
             self._commit_inplace(original, str(result), title)
-            self.notify(f'{title} tamamlandı', Path(original).name, path=original, allow_open=False)
+            msg = Path(original).name + elapsed_suffix
+            if backup_path:
+                msg += ' — ' + tr('Yedek kopya') + f': {Path(backup_path).name}'
+            self.statusBar().showMessage(f'{done_title}: {msg}')
+            self.notify(done_title, msg, path=original, allow_open=False)
         except Exception as exc:
             if output:
                 pending.pop(output, None)
-                try: Path(output).unlink(missing_ok=True)
-                except OSError: pass
-            QMessageBox.critical(self, f'{title} başarısız', str(exc))
+                if backup_path is None:
+                    backup_path = self._pending_backups.pop(output, None)
+                try:
+                    Path(output).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            elif copy_target is not None and not copy_existed and copy_target != source_path:
+                try:
+                    copy_target.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            details = [tr(str(exc))]
+            if source_path is not None and source_path.is_file() and pre_digest is not None:
+                try:
+                    from production_recovery import digest as _file_digest
+                    if _file_digest(source_path) == pre_digest:
+                        details.append(tr('Kaynak dosya korundu ve değiştirilmedi') + f': {source_path.name}')
+                except OSError:
+                    pass
+            if backup_path:
+                details.append(tr('Yedek kopya korundu') + f': {Path(backup_path).name}')
+            full_msg = '\n'.join(details)
+            err_title = f"{op_title} — {tr('Başarısız')}"
+            self.statusBar().showMessage(f"{err_title} — {tr('Kaynak dosya korundu')}")
+            QMessageBox.critical(self, err_title, full_msg)
 
     def _commit_inplace(self, original, temporary, title, *, record_history=True):
         """Atomic save, with actual before/after disk snapshots for undo/redo."""
@@ -3666,8 +4358,8 @@ class MainWindow(QMainWindow):
         if change is None:
             self.statusBar().showMessage('Yeniden yapılacak işlem yok.' if reverse else 'Geri alınacak işlem yok.')
             return
-        chosen = change.after if reverse else change.before
         try:
+            chosen = self.undo_history.verify_change(change, reverse=reverse)
             from inplace_save import check_pdf
             check_pdf(str(chosen))
             with tempfile.NamedTemporaryFile(prefix='.quantoria_history_', suffix='.pdf',
@@ -3680,8 +4372,75 @@ class MainWindow(QMainWindow):
                 self.undo_history.applied(path, reverse=reverse)
             finally:
                 Path(scratch).unlink(missing_ok=True)
+            prefix = tr('Yeniden yapıldı') if reverse else tr('Geri alındı')
+            self.statusBar().showMessage(f'{prefix}: {change.label}')
+            self.refresh()
         except Exception as exc:
             QMessageBox.critical(self, 'İşlem geçmişi hatası', str(exc))
+
+    @requires_pro
+    def restore_from_backup(self):
+        tab = self.require()
+        if not tab:
+            return
+        from safe_save_dialog import find_backups_for
+        backups = find_backups_for(tab.path)
+        chosen_backup: str | None = None
+        if backups:
+            labels = [
+                f"{p.name} ({p.stat().st_size} B)"
+                for p in backups
+            ]
+            picked, ok = QInputDialog.getItem(
+                self,
+                tr('Yedekten geri yükle'),
+                tr('Yedek seçin') + ':',
+                labels,
+                0,
+                False,
+            )
+            if not ok:
+                return
+            chosen_backup = str(backups[labels.index(picked)])
+        else:
+            picked, _ = QFileDialog.getOpenFileName(
+                self,
+                tr('Yedekten geri yükle'),
+                str(Path(tab.path).resolve().parent),
+                'PDF (*.pdf)',
+            )
+            if not picked:
+                return
+            chosen_backup = picked
+        if Path(chosen_backup).resolve() == Path(tab.path).resolve():
+            QMessageBox.warning(self, tr('Yedekten geri yükle'), tr('Farklı bir yedek dosyası seçin.'))
+            return
+        scratch = None
+        try:
+            from inplace_save import check_pdf
+            import shutil
+            check_pdf(chosen_backup)
+            with tempfile.NamedTemporaryFile(
+                prefix='.quantoria_restore_', suffix='.pdf',
+                dir=str(Path(tab.path).resolve().parent), delete=False
+            ) as f:
+                scratch = f.name
+            shutil.copyfile(chosen_backup, scratch)
+            self._commit_inplace(tab.path, scratch, 'Yedekten geri yükleme', record_history=True)
+            msg = tr('Yedekten geri yükleme') + f': {Path(chosen_backup).name}'
+            self.statusBar().showMessage(msg)
+            if hasattr(self, 'notify'):
+                self.notify(tr('Yedekten geri yükleme'), msg, kind='success', path=tab.path, allow_open=False)
+            self.refresh()
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                tr('Yedekten geri yükle'),
+                f'{exc}\n' + tr('Kaynak dosya korundu ve değiştirilmedi') + f': {Path(tab.path).name}',
+            )
+        finally:
+            if scratch:
+                Path(scratch).unlink(missing_ok=True)
 
     def undo_edit(self):
         self._apply_history(False)
@@ -3733,7 +4492,10 @@ class MainWindow(QMainWindow):
         pages = self._page_selection(tab)
         if pages is None:
             return
-        output = self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem + suffix + '.pdf')))
+        if operation is rotate:
+            output = self._prepare_safe_save(title, suffix)
+        else:
+            output = self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem + suffix + '.pdf')))
         if output:
             args = [tab.path, pages]
             if extra is not None:
@@ -3915,7 +4677,7 @@ class MainWindow(QMainWindow):
             if not valid_pages:
                 return
             deg = {"rotate_right": 90, "rotate_left": 270, "rotate_180": 180}[action]
-            output = self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem + '_donmus.pdf')))
+            output = self._prepare_safe_save('Sayfa döndürme', '_donmus')
             if output:
                 self._run_op('Döndürme', rotate, tab.path, valid_pages, deg, output, password=tab.password)
             return
@@ -4047,7 +4809,7 @@ class MainWindow(QMainWindow):
                       f'{tab.index + 1}. sayfaya yapışkan not ekle:', '')
         if not ok or not value.strip():
             return
-        output = self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem + '_notlu.pdf')))
+        output = self._prepare_safe_save('PDF notu', '_notlu')
         if output:
             self._run_op('PDF notu', add_note, tab.path, tab.index, value, output,
                          password=tab.password)
@@ -4093,6 +4855,17 @@ class MainWindow(QMainWindow):
                     active_tab_idx = len(entries)
                 entries.append({'path': tab.path, 'page': tab.index, 'zoom': tab.zoom})
         return entries, active_tab_idx
+
+    def _schedule_session_checkpoint(self):
+        timer = getattr(self, '_session_checkpoint_timer', None)
+        if timer is not None:
+            timer.start()
+
+    def _checkpoint_open_session(self):
+        """Persist open tabs during active work so ungraceful crashes can restore them."""
+        entries, active_tab_idx = self._collect_open_tab_entries()
+        if entries:
+            self.preference_store.save_session(entries, active_index=active_tab_idx)
 
     def save_current_session(self):
         entries, active_tab_idx = self._collect_open_tab_entries()
@@ -4201,6 +4974,8 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self.access_timer.stop()
+        if getattr(self, '_session_checkpoint_timer', None) is not None:
+            self._session_checkpoint_timer.stop()
         if getattr(self, 'toasts', None) is not None:
             self.toasts.clear()
         if self.store_controller is not None:

@@ -433,6 +433,10 @@ class WatermarkStudioDialog(QDialog):
         try:
             doc = pdfium.PdfDocument(self.source_path, password=self.password)
             try:
+                doc.init_forms(config=pdfium.raw.FPDF_FORMFILLINFO(version=2, xfa_disabled=True))
+            except Exception:
+                pass
+            try:
                 page = doc[page_index]
                 try:
                     w, h = page.get_size()

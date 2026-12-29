@@ -68,11 +68,15 @@ def remove_attachment(source: str, output: str, name: str, password: str | None 
         doc.close()
 
 
-def inspect_pdf_signatures(source: str, roots: tuple[str, ...] | list[str] = ()) -> list[dict]:
+def inspect_pdf_signatures(
+    source: str,
+    roots: tuple[str, ...] | list[str] = (),
+    crls: tuple[str, ...] | list[str] = (),
+) -> list[dict]:
     """Inspect embedded PDF digital signatures, PAdES subfilter, RFC 3161 timestamps, and LTV/DSS status offline."""
     from certificate_tools import verify_signatures
 
-    reports = verify_signatures(source, roots=roots)
+    reports = verify_signatures(source, roots=roots, crls=crls)
     return [
         {
             "field": r.field,
@@ -82,11 +86,16 @@ def inspect_pdf_signatures(source: str, roots: tuple[str, ...] | list[str] = ())
             "intact": r.intact,
             "valid_crypto": r.valid,
             "trusted": r.trusted,
+            "trust_status": r.trust_status,
+            "revoked": r.revoked,
+            "revocation_status": r.revocation_status,
             "has_timestamp": r.has_timestamp,
             "timestamp_time": r.timestamp_time,
+            "timestamp_trusted": r.timestamp_trusted,
             "ltv_dss_present": r.ltv_dss_present,
             "dss_summary": r.dss_summary,
             "docmdp_ok": r.docmdp_ok,
+            "modification_status": r.modification_status,
             "coverage": r.coverage,
             "modification": r.modification,
             "summary": r.details,

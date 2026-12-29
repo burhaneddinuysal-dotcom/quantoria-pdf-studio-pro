@@ -1,5 +1,6 @@
 """Local forms, stamps, image signatures and calibrated 2D measurements."""
 import math
+import re
 import shutil
 import os
 from pathlib import Path
@@ -51,6 +52,115 @@ def _area(page, bounds):
         raise ValueError("Daha büyük bir alan seçin.")
     # The canvas uses displayed (rotated) page coordinates.
     return rect * page.derotation_matrix
+
+
+def _resolve_xref_text(doc, kind: str, value: str) -> str:
+    if kind == "xref":
+        match = re.match(r"\s*(\d+)\s+0\s+R", value or "")
+        if match:
+            try:
+                return doc.xref_object(int(match.group(1))) or ""
+            except Exception:
+                return ""
+    return value or ""
+
+
+def _dict_has_js(doc, kind: str, value: str) -> bool:
+    if kind == "null":
+        return False
+    text = _resolve_xref_text(doc, kind, value)
+    return bool(re.search(r"/(?:JavaScript|JS)\b", text))
+
+
+def inspect_form_capabilities(source, password=None) -> dict:
+    """Read-only inspection of XFA, JavaScript, and calculated-field traits (no script execution)."""
+    editable_types = {
+        fitz.PDF_WIDGET_TYPE_TEXT,
+        fitz.PDF_WIDGET_TYPE_CHECKBOX,
+        fitz.PDF_WIDGET_TYPE_RADIOBUTTON,
+        fitz.PDF_WIDGET_TYPE_COMBOBOX,
+        fitz.PDF_WIDGET_TYPE_LISTBOX,
+    }
+    calculated_fields: list[str] = []
+    scripted_fields: list[str] = []
+    signature_fields: list[str] = []
+    editable_field_count = 0
+    has_xfa = False
+    has_doc_js = False
+    has_calc_order = False
+
+    with _document(source, password) as doc:
+        catalog = doc.pdf_catalog()
+        has_xfa = doc.xref_get_key(catalog, "AcroForm/XFA")[0] != "null"
+
+        co_kind, co_val = doc.xref_get_key(catalog, "AcroForm/CO")
+        co_text = _resolve_xref_text(doc, co_kind, co_val) if co_kind != "null" else ""
+        co_xrefs = {int(m) for m in re.findall(r"(\d+)\s+0\s+R", co_text) if int(m) > 0}
+        has_calc_order = bool(co_xrefs)
+
+        if doc.xref_get_key(catalog, "Names/JavaScript")[0] != "null":
+            has_doc_js = True
+        else:
+            oa_kind, oa_val = doc.xref_get_key(catalog, "OpenAction")
+            aa_kind, aa_val = doc.xref_get_key(catalog, "AA")
+            has_doc_js = _dict_has_js(doc, oa_kind, oa_val) or _dict_has_js(doc, aa_kind, aa_val)
+
+        for page in doc:
+            for widget in page.widgets() or ():
+                name = widget.field_name or ""
+                if widget.field_type == fitz.PDF_WIDGET_TYPE_SIGNATURE:
+                    signature_fields.append(name)
+                elif widget.field_type in editable_types:
+                    editable_field_count += 1
+
+                w_aa_kind, w_aa_val = doc.xref_get_key(widget.xref, "AA")
+                w_aa_text = _resolve_xref_text(doc, w_aa_kind, w_aa_val) if w_aa_kind != "null" else ""
+                has_aa_calc = bool(re.search(r"/C\b", w_aa_text))
+                has_aa_js = bool(re.search(r"/(?:JavaScript|JS)\b", w_aa_text))
+
+                is_calc = bool(widget.script_calc or widget.xref in co_xrefs or has_aa_calc)
+                has_any_script = bool(
+                    widget.script_calc
+                    or widget.script_stroke
+                    or widget.script_format
+                    or widget.script_change
+                    or widget.script_blur
+                    or widget.script_focus
+                    or has_aa_js
+                )
+                if is_calc:
+                    has_calc_order = True
+                    if name and name not in calculated_fields:
+                        calculated_fields.append(name)
+                if has_any_script and name and name not in scripted_fields:
+                    scripted_fields.append(name)
+
+    xfa_only = bool(has_xfa and editable_field_count == 0)
+    xfa_hybrid = bool(has_xfa and editable_field_count > 0)
+    unsupported: list[str] = []
+    if xfa_only:
+        unsupported.append("xfa_dynamic")
+    elif xfa_hybrid:
+        unsupported.append("xfa_hybrid")
+    if calculated_fields:
+        unsupported.append("calculated_fields")
+    if any(name not in calculated_fields for name in scripted_fields):
+        unsupported.append("form_javascript")
+    if has_doc_js:
+        unsupported.append("document_javascript")
+
+    return {
+        "has_xfa": has_xfa,
+        "xfa_only": xfa_only,
+        "xfa_hybrid": xfa_hybrid,
+        "has_doc_js": has_doc_js,
+        "has_calc_order": has_calc_order,
+        "calculated_fields": calculated_fields,
+        "scripted_fields": scripted_fields,
+        "signature_fields": signature_fields,
+        "editable_field_count": editable_field_count,
+        "unsupported_features": unsupported,
+    }
 
 
 def form_fields(source, password=None):
@@ -128,6 +238,16 @@ def _unicode_appearance(doc, page, widget, value):
         doc.xref_set_key(widget.xref, "AP/N", f"{appearance_xref} 0 R")
 
 
+def clear_need_appearances(doc) -> None:
+    """Ask PDF viewers to render explicit /AP/N widget appearance streams consistently."""
+    try:
+        catalog = doc.pdf_catalog()
+        if doc.xref_get_key(catalog, "AcroForm")[0] != "null":
+            doc.xref_set_key(catalog, "AcroForm/NeedAppearances", "false")
+    except Exception:
+        pass
+
+
 def fill_form_fields(source, output, updates, password=None):
     with _document(source, password) as doc:
         for item in updates:
@@ -161,8 +281,17 @@ def fill_form_fields(source, output, updates, password=None):
             else:
                 raise ValueError("Bu form alanı türü burada düzenlenemez.")
             widget.update()
-            if widget.field_type == fitz.PDF_WIDGET_TYPE_TEXT and not str(value).isascii():
+            if (
+                widget.field_type in {
+                    fitz.PDF_WIDGET_TYPE_TEXT,
+                    fitz.PDF_WIDGET_TYPE_COMBOBOX,
+                    fitz.PDF_WIDGET_TYPE_LISTBOX,
+                }
+                and str(value)
+                and not str(value).isascii()
+            ):
                 _unicode_appearance(doc, page, widget, str(value))
+        clear_need_appearances(doc)
         return save_copy(doc, source, output)
 
 

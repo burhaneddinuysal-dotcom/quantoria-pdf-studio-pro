@@ -89,6 +89,10 @@ class PlacementDialog(QDialog):
     def __init__(self, source, page_index=0, password=None, mode="form", parent=None, vault: SignatureVault | None = None):
         super().__init__(parent)
         self.document = pdfium.PdfDocument(str(source), password=password)
+        try:
+            self.document.init_forms(config=pdfium.raw.FPDF_FORMFILLINFO(version=2, xfa_disabled=True))
+        except Exception:
+            pass
         self.mode = mode
         self.image_path = ""
         self.vault = vault or SignatureVault()

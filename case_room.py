@@ -8,10 +8,13 @@ from pathlib import Path
 import tempfile
 
 from ai_assistant import (
+    _best_verbatim_quote,
+    _expand_query_tokens,
     _extract_pages,
     _token_match_weight,
     _tokenize,
     analyze_contract_risks,
+    describe_ai_processing,
     summarize_document_offline,
 )
 
@@ -125,6 +128,7 @@ def analyze_case_room(paths: list[str], passwords: dict[str, str] | None = None)
         "shared_keywords": shared_keywords,
         "risk_matrix": risk_matrix,
         "divergences": divergences,
+        "processing": describe_ai_processing("local_offline"),
     }
 
 
@@ -139,6 +143,7 @@ def ask_case_room(
     q_tokens = list(dict.fromkeys(_tokenize(question)))
     if not q_tokens:
         raise ValueError("Lütfen anlamlı bir soru veya anahtar kelime girin.")
+    weighted_terms = _expand_query_tokens(q_tokens)
     resolved = _resolve_paths(paths)
     pw_map = passwords or {}
 
@@ -163,7 +168,7 @@ def ask_case_room(
     avg_dl = sum(len(p[4]) for p in passages) / max(1, n_docs)
     df = {
         qt: sum(1 for *_, toks in passages if any(_token_match_weight(qt, pt) > 0 for pt in toks))
-        for qt in q_tokens
+        for qt, _ in weighted_terms
     }
 
     k1, b = 1.4, 0.6
@@ -172,23 +177,28 @@ def ask_case_room(
         dl = len(toks)
         score = 0.0
         matched_q = 0
-        for qt in q_tokens:
-            tf = sum(_token_match_weight(qt, pt) for pt in toks)
+        for qt, term_weight in weighted_terms:
+            tf = sum(_token_match_weight(qt, pt) for pt in toks) * term_weight
             if tf <= 0:
                 continue
-            matched_q += 1
+            if term_weight >= 1.0:
+                matched_q += 1
             idf = math.log(1.0 + (n_docs - df[qt] + 0.5) / (df[qt] + 0.5))
             norm_tf = (tf * (k1 + 1.0)) / (tf + k1 * (1.0 - b + b * (dl / max(1.0, avg_dl))))
             score += idf * norm_tf
         if score > 0:
+            if matched_q == 0:
+                matched_q = 1
             coverage = matched_q / len(q_tokens)
-            final_score = score * (0.6 + 0.4 * coverage)
+            final_score = score * (0.6 + 0.4 * min(1.0, coverage))
             hits.append({
                 "file": fname,
                 "path": path_str,
                 "page": page_num,
                 "score": round(final_score, 3),
                 "excerpt": cleaned[:420],
+                "quote": _best_verbatim_quote(cleaned, weighted_terms),
+                "processing_mode": "local_offline",
             })
 
     hits.sort(key=lambda h: h["score"], reverse=True)

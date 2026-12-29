@@ -25,13 +25,38 @@ _YEAR_RE = re.compile(r"(?<!\d)(19[5-9]\d|20[0-4]\d)(?!\d)")
 _PARTICLES = {"van", "von", "de", "del", "della", "der", "den", "di", "da", "la", "le", "bin", "ibn", "al", "el", "ter", "ten", "dos", "du"}
 _TR_FOLD = str.maketrans({"ç": "c", "Ç": "C", "ğ": "g", "Ğ": "G", "ı": "i", "İ": "I", "ö": "o", "Ö": "O", "ş": "s", "Ş": "S", "ü": "u", "Ü": "U"})
 _TITLE_STOP = {"a", "an", "the", "of", "on", "in", "and", "for", "to", "bir", "ve", "ile", "icin", "uzerine", "ne"}
+_ACADEMIC_TITLES_RE = re.compile(
+    r"(?<!\w)(?:dr\.?\s*[öo][ğg]r\.?\s*[üu]yesi|yrd\.?\s*do[çc]\.?\s*dr\.?|yrd\.?\s*do[çc]\.?|"
+    r"prof\.?\s*dr\.?|do[çc]\.?\s*dr\.?|ar[şs]\.?\s*g[öo]r\.?\s*dr\.?|ara[şs]\.?\s*g[öo]r\.?\s*dr\.?|"
+    r"ar[şs]\.?\s*g[öo]r\.?|ara[şs]\.?\s*g[öo]r\.?|[öo][ğg]r\.?\s*g[öo]r\.?\s*dr\.?|[öo][ğg]r\.?\s*g[öo]r\.?|"
+    r"assoc\.?\s*prof\.?|asst\.?\s*prof\.?|prof\.?|profes[öo]r|do[çc]\.?|do[çc]ent|"
+    r"dr\.?|doktor|uzm\.?|ph\.?d\.?|m\.?d\.?|m\.?sc\.?)(?=\s|,|$)",
+    re.IGNORECASE,
+)
+_AFFILIATION_NOISE_RE = re.compile(
+    r"(?:üniversite|fakülte|bölüm|enstitü|merkez|hastane|bakanlı|müdürlü|dergi|abstract|özet|^öz\b|giriş|introduction|"
+    r"university|department|faculty|institute|college|school|hospital|journal|doi|http|www\.|@|received|accepted)",
+    re.IGNORECASE,
+)
+_JOURNAL_TR_RE = re.compile(
+    r"^(.{5,110}?)[,\s]+(?:(19[5-9]\d|20[0-4]\d)[,\s]+)?"
+    r"(?:cilt|vol\.?|volume)\s*(\d+)\s*[,;:\s]+(?:say[ıi]|no\.?|issue)\s*(\d+)"
+    r"(?:\s*[,;:\s]+(?:ss?\.?\s*|pp?\.?\s*)?(\d{1,5}\s*[-–—]\s*\d{1,5}))?",
+    re.IGNORECASE,
+)
+_JOURNAL_EN_RE = re.compile(
+    r"^(.{5,110}?)[,\s]+(?:(19[5-9]\d|20[0-4]\d)[,\s]+)?"
+    r"(\d{1,4})\s*\(\s*(\d{1,4})\s*\)\s*[,:\s]+(\d{1,5}\s*[-–—]\s*\d{1,5})",
+    re.IGNORECASE,
+)
 
 
 # ---------------------------------------------------------------- names
 def parse_author(name: str) -> dict | None:
-    """Parse "Family, Given" or "Given Family" into {'family', 'given'}."""
-    clean = re.sub(r"\S+@\S+|\d+|[\*\u2020\u2021\u00b9\u00b2\u00b3]", " ", name or "")
-    clean = " ".join(clean.replace("\u00a0", " ").split()).strip(" ,;")
+    """Parse "Family, Given" or "Given Family" into {'family', 'given'}, stripping academic titles."""
+    clean = re.sub(r"\S+@\S+|\d+|[\*\u2020\u2021\u00b9\u00b2\u00b3\u2070-\u2079]", " ", name or "")
+    clean = _ACADEMIC_TITLES_RE.sub(" ", clean)
+    clean = " ".join(clean.replace("\u00a0", " ").split()).strip(" ,;.")
     if not clean:
         return None
     if "," in clean:
@@ -70,10 +95,16 @@ def parse_authors(raw: str) -> list[dict]:
 
 
 def _initials(given: str) -> str:
+    is_tr = any(ch in given for ch in "çğıöşüÇĞİÖŞÜ")
     out = []
     for token in given.replace(".", ". ").split():
         pieces = [p for p in token.split("-") if p]
-        initial = "-".join(f"{p[0].upper()}." for p in pieces)
+        inits = []
+        for p in pieces:
+            first = p[0]
+            cap = "İ" if (is_tr and first == "i") else first.upper()
+            inits.append(f"{cap}.")
+        initial = "-".join(inits)
         if initial:
             out.append(initial)
     return " ".join(out)
@@ -121,45 +152,156 @@ def _guess_year(page_text: str) -> str:
     return ranked[0]
 
 
+def _guess_journal_info(page_text: str) -> dict:
+    """Extract journal name, volume, issue, pages, and year from a header line if present."""
+    lines = [_clean_text(ln) for ln in (page_text or "").splitlines() if _clean_text(ln)]
+    for line in lines[:12]:
+        for pattern in (_JOURNAL_TR_RE, _JOURNAL_EN_RE):
+            m = pattern.match(line)
+            if not m:
+                continue
+            journal = m.group(1).strip(" ,;:-")
+            if len(journal) < 5 or re.search(r"^(doi|http|www\.|abstract|özet)", journal, re.I):
+                continue
+            out = {
+                "journal": journal,
+                "volume": (m.group(3) or "").strip(),
+                "issue": (m.group(4) or "").strip(),
+                "pages": re.sub(r"\s*[-–—]\s*", "-", (m.group(5) or "").strip()),
+            }
+            if m.group(2):
+                out["year"] = m.group(2).strip()
+            return out
+    return {}
+
+
+def _guess_authors_from_page(page_text: str, title: str) -> list[dict]:
+    """Conservative fallback extracting author lines immediately after title when /Author is absent."""
+    lines = [_clean_text(ln) for ln in (page_text or "").splitlines() if _clean_text(ln)]
+    if not lines:
+        return []
+    title_fold = (title or "").casefold()
+    start_idx = 0
+    if title_fold:
+        for i, ln in enumerate(lines[:20]):
+            if ln.casefold() in title_fold or title_fold.startswith(ln.casefold()[:20]):
+                start_idx = i + 1
+    candidates = lines[start_idx:start_idx + 4] if start_idx else lines[:8]
+    for ln in candidates:
+        if re.match(r"^(?:öz|özet|abstract|giriş|introduction|anahtar|keywords)\b", ln, re.I):
+            break
+        if _AFFILIATION_NOISE_RE.search(ln):
+            continue
+        has_title = bool(_ACADEMIC_TITLES_RE.search(ln))
+        cleaned_ln = re.sub(r"[\*\u2020\u2021\u00b9\u00b2\u00b3\u2070-\u2079]", "", ln)
+        parts = [p.strip() for p in re.split(r"\s*;\s*|\s*,\s*|\s+(?:and|ve|&)\s+", cleaned_ln) if p.strip()]
+        if not parts:
+            continue
+        parsed = []
+        valid = True
+        for part in parts:
+            au = parse_author(part)
+            if not au or not au["family"] or not au["given"]:
+                valid = False
+                break
+            words = (au["given"] + " " + au["family"]).split()
+            if not (2 <= len(words) <= 4) or any(not w[:1].isupper() for w in words):
+                valid = False
+                break
+            parsed.append(au)
+        if valid and parsed and (has_title or len(parsed) >= 2):
+            return parsed
+    return []
+
+
+_TR_FUNC_WORDS = frozenset({
+    "ve", "bir", "bu", "için", "ile", "olan", "olarak", "göre", "çalışma", "özet",
+    "öz", "bulgular", "sonuç", "sonuçlar", "yöntem", "amaç", "giriş", "kaynakça",
+    "araştırma", "örneklem", "veriler", "değerlendirme", "türkiye", "tarih",
+})
+_EN_FUNC_WORDS = frozenset({
+    "the", "and", "of", "with", "from", "this", "study", "abstract", "results",
+    "method", "methods", "introduction", "references", "research", "data",
+    "analysis", "conclusion", "between", "using", "were", "that", "for", "are",
+})
+_TR_UNIQUE_CHARS = frozenset("ğĞıİşŞ")
+_TR_SHARED_CHARS = frozenset("çÇöÖüÜ")
+
+
+def _detect_citation_lang(text: str) -> str:
+    """Fast zero-dependency TR vs EN detector (avoids loading 18-language lingua models)."""
+    sample = (text or "")[:3000]
+    if not sample.strip():
+        return "en"
+    tr_score = sum(2 for ch in sample if ch in _TR_UNIQUE_CHARS)
+    tr_score += sum(1 for ch in sample if ch in _TR_SHARED_CHARS)
+    words = re.findall(r"[^\W\d_]{2,}", sample.casefold(), re.UNICODE)
+    tr_score += sum(2 for w in words if w in _TR_FUNC_WORDS)
+    en_score = sum(2 for w in words if w in _EN_FUNC_WORDS)
+    return "tr" if (tr_score > en_score and tr_score >= 2) else "en"
+
+
 def extract_reference_metadata(path: str, password: str | None = None, settings=None) -> dict:
     """Best-effort bibliographic metadata of a local PDF (+ saved user overrides)."""
-    from pypdf import PdfReader
-
     meta: dict = {"title": "", "authors": [], "year": "", "journal": "", "volume": "", "issue": "",
                   "pages": "", "doi": "", "url": "", "publisher": "", "lang": "en", "source": "pdf"}
-    reader = PdfReader(str(path))
+    info: dict = {}
+    texts: list[str] = []
     try:
-        if reader.is_encrypted:
-            reader.decrypt(password or "")
-        info = reader.metadata or {}
-        raw_title = _clean_text(info.get("/Title", ""))
-        stem = Path(path).stem
-        if raw_title and not _JUNK_TITLE_RE.search(raw_title) and raw_title.casefold() != stem.casefold():
-            meta["title"] = raw_title
-        meta["authors"] = parse_authors(_clean_text(info.get("/Author", "")) if info.get("/Author") else "")
-        texts = []
-        for page in list(reader.pages)[:3]:
-            try:
-                texts.append(page.extract_text() or "")
-            except Exception:
-                texts.append("")
-        first_page = texts[0] if texts else ""
-        everything = "\n".join(texts) + "\n" + " ".join(str(v) for v in info.values() if v)
-        dois = find_dois(everything)
-        if dois:
-            meta["doi"] = dois[0]
-        if not meta["title"]:
-            meta["title"] = _guess_title(first_page)
-        meta["year"] = _guess_year(first_page) or _pdf_year(info.get("/CreationDate", ""))
+        import fitz
+
+        with fitz.open(str(path)) as doc:
+            if doc.needs_pass:
+                doc.authenticate(password or "")
+            raw_info = doc.metadata or {}
+            info = {
+                "/Title": raw_info.get("title") or "",
+                "/Author": raw_info.get("author") or "",
+                "/CreationDate": raw_info.get("creationDate") or "",
+            }
+            for idx in range(min(3, len(doc))):
+                try:
+                    texts.append(doc[idx].get_text("text") or "")
+                except Exception:
+                    texts.append("")
+    except Exception:
+        from pypdf import PdfReader
+
+        reader = PdfReader(str(path))
         try:
-            from speech_languages import detect_speech_language
-            detected = detect_speech_language(first_page[:3000]) if first_page.strip() else "en"
-            meta["lang"] = "tr" if detected == "tr" else "en"
-        except Exception:
-            pass
-    finally:
-        if hasattr(reader, "close"):
-            reader.close()
+            if reader.is_encrypted:
+                reader.decrypt(password or "")
+            info = dict(reader.metadata or {})
+            for page in list(reader.pages)[:3]:
+                try:
+                    texts.append(page.extract_text() or "")
+                except Exception:
+                    texts.append("")
+        finally:
+            if hasattr(reader, "close"):
+                reader.close()
+
+    raw_title = _clean_text(info.get("/Title", ""))
+    stem = Path(path).stem
+    if raw_title and not _JUNK_TITLE_RE.search(raw_title) and raw_title.casefold() != stem.casefold():
+        meta["title"] = raw_title
+    meta["authors"] = parse_authors(_clean_text(info.get("/Author", "")) if info.get("/Author") else "")
+    first_page = texts[0] if texts else ""
+    everything = "\n".join(texts) + "\n" + " ".join(str(v) for v in info.values() if v)
+    dois = find_dois(everything)
+    if dois:
+        meta["doi"] = dois[0]
+    if not meta["title"]:
+        meta["title"] = _guess_title(first_page)
+    j_info = _guess_journal_info(first_page)
+    for k, v in j_info.items():
+        if v and not meta.get(k):
+            meta[k] = v
+    if not meta["authors"]:
+        meta["authors"] = _guess_authors_from_page(first_page, meta["title"])
+    if not meta["year"]:
+        meta["year"] = _guess_year(first_page) or _pdf_year(info.get("/CreationDate", ""))
+    meta["lang"] = _detect_citation_lang(first_page[:3000])
     if settings is not None:
         apply_overrides(meta, load_overrides(settings, path))
     return meta

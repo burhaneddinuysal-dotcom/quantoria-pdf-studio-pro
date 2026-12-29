@@ -7,7 +7,7 @@ from pathlib import Path
 
 import fitz
 
-from advanced_pdf_tools import _area, _page, _unicode_appearance, form_fields, save_copy
+from advanced_pdf_tools import _area, _page, _unicode_appearance, clear_need_appearances, form_fields, save_copy
 from pro_tools import _document
 
 
@@ -126,9 +126,19 @@ def _apply_mapping_to_doc(doc: fitz.Document, values: dict[str, object]) -> int:
             else:
                 continue
             widget.update()
-            if widget.field_type == fitz.PDF_WIDGET_TYPE_TEXT and widget.field_value and not str(widget.field_value).isascii():
+            if (
+                widget.field_type in {
+                    fitz.PDF_WIDGET_TYPE_TEXT,
+                    fitz.PDF_WIDGET_TYPE_COMBOBOX,
+                    fitz.PDF_WIDGET_TYPE_LISTBOX,
+                }
+                and widget.field_value
+                and not str(widget.field_value).isascii()
+            ):
                 _unicode_appearance(doc, page, widget, str(widget.field_value))
             updated += 1
+    if updated > 0:
+        clear_need_appearances(doc)
     return updated
 
 
