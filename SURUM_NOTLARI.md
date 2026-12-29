@@ -9,7 +9,7 @@
 - **Notlar, Arama, Seçim ve Performans (KOMUT 05–06, 11–14):** Yapışkan not yönetimi, arka plan işlem ilerlemesi, yüksek kontrastlı metin seçimi, TR/EN dil ve hata mesajı tutarlılığı, OCR önerili arama ve arka planda kademeli küçük resim üretimi eklendi.
 - **Gelişmiş OCR ve Metin Düzenleme (KOMUT 15):** Düşük kaliteli tarama temizleme, otomatik eğiklik düzeltme (deskew), iki sütunlu okuma sırası ve metin düzenlemede özgün yazı tipi koruma / taşma denetimi iyileştirildi.
 - **İşbirliği ve Akademik / AI Araçları (KOMUT 16–17):** ISO 32000-1 yanıt zincirli yorumlar, inceleme durumu, revizyon geçmişi ve PDF yorum birleştirme; Türkçe/İngilizce alıntı-kaynakça çıkarımı, sayfa atlamalı AI alıntıları ve şeffaf yerel/bulut veri bildirimi eklendi.
-- **Doğrulama:** `490 passed` otomatik test, paketli EXE manifest/kurtarma/soğuk başlatma duman testi geçti. WACK ve etkileşimli canlı UI onayı en son `v1.0.0.0` (`2026-12-16`) üzerinde alınmış olup `v1.0.3.0` MSIX için yeniden çalıştırılması önerilir.
+- **Doğrulama:** `490 passed` otomatik test, **`v1.0.3.0` MSIX WACK sertifikasyonu (`OVERALL_RESULT=PASS`, `2026-12-29`)** ve paketli EXE manifest/kurtarma/soğuk başlatma duman testi geçti.
 
 ## v1.0.2.0 (2026-12-25)
 

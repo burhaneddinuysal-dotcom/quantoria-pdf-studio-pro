@@ -89,7 +89,7 @@ Ayrıntılı özellik ve sınır dökümü için: [OZELLIK_KAPSAMI.md](OZELLIK_K
 
 - Full Word-style whole-page reflow, legacy XFA forms, and embedded PDF JavaScript execution are not supported.
 - Offline PFX/P12 PAdES-B/PAdES-T signing and PDF/A-2b export are supported; online OCSP/CRL revocation checks, smart cards, PDF/UA tagging, and cloud e-signatures are not yet implemented.
-- Automated tests (`490 passed`, `2026-12-29`) and automated `v1.0.3.0` EXE manifest/recovery/cold-start smoke checks passed. WACK certification (`PASS`) and interactive live Windows UI sign-off were last completed on `v1.0.0.0` (`2026-12-16`) and should be re-run on `v1.0.3.0` via `store\RUN_WACK_TEST.ps1`.
+- Automated tests (`490 passed`, `2026-12-29`), WACK certification (`OVERALL_RESULT=PASS`, `v1.0.3.0`, `2026-12-29`), and automated `v1.0.3.0` EXE manifest/recovery/cold-start smoke checks passed. Interactive live Windows UI sign-off was last completed on `v1.0.0.0` (`2026-12-16`).
 - Fresh OSV dependency CVE audit (`2026-12-29`, `85` packaged dependencies — [security_audit_report.json](store/security_audit_report.json)): `0` high or reachable vulnerabilities after upgrading `pypdf` to `7.4.2` (fixing `GHSA-vxwm-8m4v-3m2w` / `CVE-2026-150312`); `1` unpatched moderate upstream advisory remains in `Pillow 13.0.0` (`GHSA-rr9w-vmjp-9cg9` / `CVE-2026-137940`, `PIL.ImageMath`, which is not imported or used in this codebase). No independent third-party penetration test has been conducted.
 - Always review redacted output files manually. Metadata sanitization and heuristic AI-trace findings are decision-support aids, not absolute legal or security guarantees.
 
