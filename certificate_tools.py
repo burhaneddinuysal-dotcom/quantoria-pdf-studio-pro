@@ -6,18 +6,6 @@ from pathlib import Path
 import tempfile
 import uuid
 
-from asn1crypto import crl as asn1_crl
-from asn1crypto import ocsp as asn1_ocsp
-from asn1crypto import pem as asn1_pem
-from asn1crypto import x509 as asn1_x509
-from cryptography import x509 as crypto_x509
-from pyhanko.keys import load_certs_from_pemder
-from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
-from pyhanko.pdf_utils.reader import PdfFileReader
-from pyhanko.sign import signers
-from pyhanko.sign.validation import validate_pdf_signature
-from pyhanko_certvalidator import ValidationContext
-
 
 @dataclass(frozen=True)
 class SignatureReport:
@@ -67,7 +55,7 @@ class SignatureReport:
         }
 
 
-def _inspect_dss(reader: PdfFileReader) -> tuple[bool, str]:
+def _inspect_dss(reader) -> tuple[bool, str]:
     dss_entry = reader.root.get("/DSS")
     if dss_entry is None:
         return False, "DSS yok (LTV verisi gömülü değil)"
@@ -85,8 +73,10 @@ def _inspect_dss(reader: PdfFileReader) -> tuple[bool, str]:
         return True, "DSS mevcut"
 
 
-def _load_crls_from_paths(paths) -> list[asn1_crl.CertificateList]:
-    loaded: list[asn1_crl.CertificateList] = []
+def _load_crls_from_paths(paths) -> list:
+    from asn1crypto import crl as asn1_crl
+    from asn1crypto import pem as asn1_pem
+    loaded: list = []
     for raw_path in paths or ():
         path = Path(raw_path)
         try:
@@ -101,7 +91,10 @@ def _load_crls_from_paths(paths) -> list[asn1_crl.CertificateList]:
     return loaded
 
 
-def _extract_dss_objects(reader: PdfFileReader) -> tuple[list, list, list]:
+def _extract_dss_objects(reader) -> tuple[list, list, list]:
+    from asn1crypto import crl as asn1_crl
+    from asn1crypto import ocsp as asn1_ocsp
+    from asn1crypto import x509 as asn1_x509
     certs: list = []
     crls: list = []
     ocsps: list = []
@@ -150,6 +143,7 @@ def _extract_dss_objects(reader: PdfFileReader) -> tuple[list, list, list]:
 def _check_direct_crls(signer_cert, issuer_candidates, crls) -> str | None:
     if not crls or not issuer_candidates:
         return None
+    from cryptography import x509 as crypto_x509
     try:
         signer_x = crypto_x509.load_der_x509_certificate(signer_cert.dump())
     except Exception:
@@ -192,6 +186,10 @@ def _check_direct_crls(signer_cert, issuer_candidates, crls) -> str | None:
 
 
 def verify_signatures(source, roots=(), crls=()):
+    from pyhanko.keys import load_certs_from_pemder
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pyhanko.sign.validation import validate_pdf_signature
+    from pyhanko_certvalidator import ValidationContext
     certificates = list(load_certs_from_pemder([str(p) for p in roots])) if roots else []
     local_crls = _load_crls_from_paths(crls) if crls else []
     result = []
@@ -354,6 +352,11 @@ def export_signature_report(
 
 
 def sign_certificate(source, output, pfx, passphrase="", reason=""):
+    from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pyhanko.sign import signers
+    from pyhanko.sign.validation import validate_pdf_signature
+    from pyhanko_certvalidator import ValidationContext
     source, output = Path(source).resolve(strict=True), Path(output).resolve()
     if source == output or (output.exists() and source.samefile(output)):
         raise ValueError("Kaynak PDF üzerine yazılamaz.")

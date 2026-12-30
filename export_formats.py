@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 
 import fitz
 from PIL import Image
@@ -60,8 +61,22 @@ def _clean_text(text):
 
 def _publish(stages, targets, overwrite):
     if len(targets) == 1 and overwrite:
-        os.replace(stages[0], targets[0])
-        return
+        last_exc = None
+        for attempt in range(3):
+            try:
+                os.replace(stages[0], targets[0])
+                return
+            except PermissionError as exc:
+                last_exc = exc
+                time.sleep(0.08 * (attempt + 1))
+        try:
+            with targets[0].open("wb") as destination, stages[0].open("rb") as source:
+                shutil.copyfileobj(source, destination)
+            return
+        except Exception:
+            if last_exc is not None:
+                raise last_exc
+            raise
     created = []
     try:
         for stage, target in zip(stages, targets):
@@ -123,7 +138,7 @@ def export_steps(source, destination, format_key, *, pages=None, password=None,
         yield ExportProgress(0, len(selected), "Çıktılar hazırlanıyor…")
         textless = []
         notes = ()
-        with tempfile.TemporaryDirectory(prefix=".quantoria-export-", dir=parent) as temporary:
+        with tempfile.TemporaryDirectory(prefix=".quantoria-export-", dir=parent, ignore_cleanup_errors=True) as temporary:
             stages = [Path(temporary) / f"output_{i}{fmt.suffix}" for i in range(len(targets))]
             if format_key == "pdf":
                 if selected == list(range(len(doc))):

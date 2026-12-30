@@ -221,9 +221,12 @@ def list_annotations(
     password: str | None = None,
     *,
     include_raw_children: bool = False,
+    doc=None,
 ) -> list[dict]:
     """Return annotations across pages, folding ISO 32000-1 /IRT replies and /State entries into roots."""
-    doc = _document(source, password)
+    owns_doc = doc is None
+    if owns_doc:
+        doc = _document(source, password)
     try:
         output_items: list[dict] = []
         for page_idx in range(len(doc)):
@@ -376,7 +379,8 @@ def list_annotations(
 
         return output_items
     finally:
-        doc.close()
+        if owns_doc:
+            doc.close()
 
 
 def update_annotation_text(

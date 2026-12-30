@@ -1,26 +1,31 @@
 """Unified save-as dialog for local PDF, document and image output."""
 from pathlib import Path
+import os
+import subprocess
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QAbstractSpinBox,
-    QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
+    QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
 )
 
 from export_formats import FORMATS, FORMAT_MAP, ExportResult, export_steps
 from pdf_core import parse_pages
+from ui_languages import tr
 from word_export import WORD_DESCRIPTIONS
 from ui_theme import STYLE, command_icon
 
 
 class ExportDialog(QDialog):
     def __init__(self, source, page_count, current_page=0, password=None, parent=None,
-                 initial_format="pdf"):
+                 initial_format="pdf", page_order: list[int] | None = None):
         super().__init__(parent)
         self.source = str(source)
         self.page_count = page_count
         self.current_page = current_page
         self.password = password
+        self.page_order = list(page_order) if page_order else None
         self.steps = None
         self.result = None
         self.confirmed_overwrite = False
@@ -78,7 +83,7 @@ class ExportDialog(QDialog):
         form.addRow("JPEG / WebP kalitesi", self.quality)
         destination = QHBoxLayout()
         self.destination = QLineEdit()
-        self.destination.setReadOnly(True)
+        self.destination.setReadOnly(False)
         self.destination.setAccessibleName("Çıktı konumu")
         destination.addWidget(self.destination, 1)
         self.browse = QPushButton("Konum seç…")
@@ -100,6 +105,11 @@ class ExportDialog(QDialog):
         self.paths.setMaximumHeight(100)
         layout.addWidget(self.paths, 1)
         buttons = QHBoxLayout()
+        self.open_folder_button = QPushButton(tr("Klasörü aç"))
+        self.open_folder_button.setObjectName("secondary")
+        self.open_folder_button.setEnabled(False)
+        self.open_folder_button.clicked.connect(self.open_output_folder)
+        buttons.addWidget(self.open_folder_button)
         buttons.addStretch()
         self.close_button = QPushButton("Kapat")
         self.close_button.setObjectName("secondary")
@@ -119,12 +129,37 @@ class ExportDialog(QDialog):
         self.format_box.setCurrentIndex(max(0, index))
         self.update_format()
 
+    def _default_destination(self, fmt):
+        src = Path(self.source)
+        candidate = src.with_name(f"{src.stem}_kopya{fmt.suffix}")
+        if not candidate.exists():
+            return candidate
+        for i in range(2, 1000):
+            cand = src.with_name(f"{src.stem}_kopya_{i}{fmt.suffix}")
+            if not cand.exists():
+                return cand
+        return candidate
+
+    def open_output_folder(self):
+        if self.result is None or not self.result.files:
+            return
+        target = Path(self.result.files[0]).resolve()
+        if os.name == "nt" and target.is_file():
+            subprocess.Popen(["explorer", "/select,", str(target)])
+            return
+        folder = target.parent if target.is_file() else target
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
     def update_format(self, *_):
         fmt = FORMAT_MAP[self.format_box.currentData()]
         self.word_label.setVisible(fmt.key == "docx")
         self.word_mode.setVisible(fmt.key == "docx")
         self.update_word_options()
-        self.destination.clear()
+        if not fmt.images and Path(self.source).parent.is_dir():
+            self.destination.setText(str(self._default_destination(fmt)))
+        else:
+            self.destination.clear()
+        self.save_button.setText("Farklı kaydet" if fmt.key == "pdf" else "Dışa aktar")
         self.destination.setPlaceholderText("Görseller için hedef klasör seçin" if fmt.images else "Yeni dosyanın konumunu seçin")
         self.confirmed_overwrite = False
 
@@ -159,6 +194,12 @@ class ExportDialog(QDialog):
             return [self.current_page]
         if mode == 2:
             return parse_pages(self.range_box.text(), self.page_count)
+        if (
+            self.page_order is not None
+            and len(self.page_order) == self.page_count
+            and sorted(self.page_order) == list(range(self.page_count))
+        ):
+            return list(self.page_order)
         return None
 
     def set_busy(self, busy):
@@ -173,18 +214,40 @@ class ExportDialog(QDialog):
     def start_export(self):
         if self.steps is not None:
             return
-        if not self.destination.text():
-            self.status.setText("Önce Konum seç düğmesiyle bir dosya veya klasör seçin.")
-            return
+        dest = self.destination.text().strip()
+        if not dest:
+            self.choose_destination()
+            dest = self.destination.text().strip()
+            if not dest:
+                self.status.setText("Önce Konum seç düğmesiyle bir dosya veya klasör seçin.")
+                return
+        fmt = FORMAT_MAP[self.format_box.currentData()]
+        if not fmt.images:
+            dest_path = Path(dest)
+            if not dest_path.suffix:
+                dest = dest + fmt.suffix
+                self.destination.setText(dest)
+                dest_path = Path(dest)
+            if dest_path.exists() and not self.confirmed_overwrite:
+                if dest_path.resolve() != Path(self.source).resolve():
+                    ans = QMessageBox.question(
+                        self,
+                        tr("Dosya mevcut"),
+                        f"{dest_path.name} zaten var. Üzerine yazılsın mı?",
+                    )
+                    if ans != QMessageBox.StandardButton.Yes:
+                        return
+                    self.confirmed_overwrite = True
         try:
             pages = self.selected_pages()
         except ValueError as exc:
             self.status.setText(str(exc))
             return
         self.result = None
+        self.open_folder_button.setEnabled(False)
         self.paths.clear()
         self.progress.setValue(0)
-        self.steps = export_steps(self.source, self.destination.text(), self.format_box.currentData(),
+        self.steps = export_steps(self.source, dest, fmt.key,
                                   pages=pages, password=self.password, dpi=self.dpi.currentData(),
                                   quality=self.quality.value(), overwrite=self.confirmed_overwrite,
                                   word_mode=self.word_mode.currentData())
@@ -213,7 +276,10 @@ class ExportDialog(QDialog):
                     message += " " + " ".join(step.notes)
                 self.status.setText(message)
                 self.paths.setPlainText("\n".join(str(path) for path in step.files))
-                self.save_button.setText("Yeniden dışa aktar")
+                self.open_folder_button.setEnabled(bool(step.files))
+                self.confirmed_overwrite = False
+                fmt = FORMAT_MAP[self.format_box.currentData()]
+                self.save_button.setText(tr("Yeniden kaydet") if fmt.key == "pdf" else "Yeniden dışa aktar")
             else:
                 self.progress.setRange(0, step.total)
                 self.progress.setValue(step.done)

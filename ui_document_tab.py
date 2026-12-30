@@ -687,6 +687,8 @@ class DocumentTab(QWidget):
         self.zoom = float(self.preferences.default_zoom) / 100 if self.preferences.default_zoom.isdigit() else 1.15
         self._words_cache = OrderedDict()
         self._links_cache = OrderedDict()
+        self._pixmap_cache: OrderedDict[tuple[int, tuple], QPixmap] = OrderedDict()
+        self._MAX_PIXMAP_CACHE = 24
         self._annotations_by_page: dict[int, list[dict]] = {}
         self.opened_stat: tuple[int, int] | None = None
         self.opened_digest: str = ""
@@ -1374,7 +1376,7 @@ class DocumentTab(QWidget):
 
                 # Comments / Annotations (threaded ISO 32000-1 /IRT replies & /State folded into roots)
                 self._annotations_by_page = {}
-                annot_items = list_annotations(self.path, password=self.password)
+                annot_items = list_annotations(self.path, password=self.password, doc=doc)
                 for entry in annot_items:
                     page_idx = int(entry["page"])
                     self._annotations_by_page.setdefault(page_idx, []).append(entry)
@@ -1649,7 +1651,7 @@ class DocumentTab(QWidget):
                 self.path, index, self.password, smart_columns=self.smart_column_selection
             )
         self._words_cache.move_to_end(index)
-        while len(self._words_cache) > 32:
+        while len(self._words_cache) > 64:
             self._words_cache.popitem(last=False)
         return self._words_cache[index]
 
@@ -1672,7 +1674,7 @@ class DocumentTab(QWidget):
                 links = []
             self._links_cache[index] = links
         self._links_cache.move_to_end(index)
-        while len(self._links_cache) > 64:
+        while len(self._links_cache) > 128:
             self._links_cache.popitem(last=False)
         return self._links_cache[index]
 
@@ -2116,14 +2118,26 @@ class DocumentTab(QWidget):
                 render_key = (round(self.zoom, 6), round(pixel_ratio, 4), self.preferences.render_quality, self.preferences.appearance)
                 if (label.pixmap() is None or label.pixmap().isNull()
                         or getattr(label, '_render_key', None) != render_key):
-                    page = self.pdf[i]
-                    try:
-                        label.setPixmap(render_fn(
-                            page, self.zoom, device_pixel_ratio=pixel_ratio,
-                            quality=self.preferences.render_quality, appearance=self.preferences.appearance))
+                    cache_key = (i, render_key)
+                    cached_pm = self._pixmap_cache.get(cache_key)
+                    if cached_pm is not None and not cached_pm.isNull():
+                        self._pixmap_cache.move_to_end(cache_key)
+                        label.setPixmap(cached_pm)
                         label._render_key = render_key
-                    finally:
-                        page.close()
+                    else:
+                        page = self.pdf[i]
+                        try:
+                            pm = render_fn(
+                                page, self.zoom, device_pixel_ratio=pixel_ratio,
+                                quality=self.preferences.render_quality, appearance=self.preferences.appearance)
+                            self._pixmap_cache[cache_key] = pm
+                            self._pixmap_cache.move_to_end(cache_key)
+                            while len(self._pixmap_cache) > self._MAX_PIXMAP_CACHE:
+                                self._pixmap_cache.popitem(last=False)
+                            label.setPixmap(pm)
+                            label._render_key = render_key
+                        finally:
+                            page.close()
             elif label.pixmap() is not None and not label.pixmap().isNull():
                 label.clear()
                 label.setText(f'Sayfa {i + 1}')
@@ -2308,6 +2322,8 @@ class DocumentTab(QWidget):
                 self._thumb_ready_queue.clear()
         if hasattr(self, "translation_popover"):
             self.translation_popover.shutdown()
+        if hasattr(self, "_pixmap_cache"):
+            self._pixmap_cache.clear()
         if getattr(self.pdf, "raw", None):
             self.pdf.close()
         return super().close()

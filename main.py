@@ -1297,8 +1297,14 @@ class MainWindow(QMainWindow):
                     btn.setToolTip(tr(label))
                 added += 1
         primary_set = set(keys)
+        secondary_candidates = list(
+            dict.fromkeys(
+                list(self._ribbon_defaults().get(group, []))
+                + list(self._ribbon_secondary_defaults().get(group, []))
+            )
+        )
         secondary_keys = [
-            sk for sk in self._ribbon_secondary_defaults().get(group, [])
+            sk for sk in secondary_candidates
             if sk in catalog and sk not in primary_set
         ]
         if secondary_keys:
@@ -3426,7 +3432,7 @@ class MainWindow(QMainWindow):
         output=self._output('gorseller.pdf')
         if output: self._run_op('Görsellerden PDF',images_to_pdf,files,output)
 
-    def save_as(self):
+    def save_as(self, *_):
         self._export_as('pdf')
 
     @requires_pro
@@ -3435,14 +3441,17 @@ class MainWindow(QMainWindow):
         if not tab:
             return
         from export_dialog import ExportDialog
+        page_order = None
+        if format_key == 'pdf' and hasattr(tab, 'has_unsaved_thumb_order') and tab.has_unsaved_thumb_order():
+            page_order = tab.thumb_page_order()
         dialog = ExportDialog(tab.path, len(tab.pdf), tab.index, tab.password, self,
-                              initial_format=format_key)
+                              initial_format=format_key, page_order=page_order)
         dialog.exec()
 
-    def export_txt(self):
+    def export_txt(self, *_):
         self._export_as('txt')
 
-    def export_png(self):
+    def export_png(self, *_):
         self._export_as('png')
 
     @requires_pro
@@ -4651,9 +4660,17 @@ class MainWindow(QMainWindow):
         if idx > 0:
             self.close_tab(idx)
 
-    def save_notice(self):
-        if self.current():
-            self.statusBar().showMessage('Değişiklikler zaten aynı PDF dosyasına kaydediliyor.')
+    def save_notice(self, *_):
+        tab = self.current()
+        if not tab:
+            return
+        if hasattr(tab, 'has_unsaved_thumb_order') and tab.has_unsaved_thumb_order():
+            self.save_reordered()
+            return
+        if hasattr(tab, 'pending_redaction_count') and tab.pending_redaction_count() > 0:
+            self.apply_staged_redactions()
+            return
+        self.save_as()
 
     @requires_pro
     def merge_files(self):
