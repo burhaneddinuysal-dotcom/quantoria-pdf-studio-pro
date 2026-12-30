@@ -14,7 +14,7 @@ from export_formats import FORMATS, FORMAT_MAP, ExportResult, export_steps
 from pdf_core import parse_pages
 from ui_languages import tr
 from word_export import WORD_DESCRIPTIONS
-from ui_theme import STYLE, command_icon
+from ui_theme import DARK_STYLE, STYLE, command_icon
 
 
 class ExportDialog(QDialog):
@@ -30,7 +30,12 @@ class ExportDialog(QDialog):
         self.result = None
         self.confirmed_overwrite = False
         self.setWindowTitle("Quantoria • Farklı kaydet / Dışa aktar")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; } QComboBox:disabled, QSpinBox:disabled { background:#e9edf4; color:#97a4b8; border-color:#e1e6ef; }")
+        is_dark = bool(getattr(parent, "dark_mode", False))
+        self.setStyleSheet(
+            DARK_STYLE
+            if is_dark
+            else (STYLE + "QDialog { background:#f3f5fa; } QComboBox:disabled, QSpinBox:disabled { background:#e9edf4; color:#97a4b8; border-color:#e1e6ef; }")
+        )
         self.resize(700, 680)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 22, 24, 20)

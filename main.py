@@ -808,7 +808,7 @@ class MainWindow(QMainWindow):
         if self.speech_reader is not None:
             self.speech_reader.stop()
 
-    def show_preferences(self):
+    def show_preferences(self, *_):
         voices = self._local_speech_voices()
         dialog = PreferencesDialog(self.preferences, voices, self)
         dialog.clear_history.clicked.connect(self._clear_recent_history)
@@ -818,10 +818,16 @@ class MainWindow(QMainWindow):
             font.setPointSize(self.preferences.font_size)
             self.setFont(font)
             self.interface_languages.set_language(dialog.language.currentData())
+            if hasattr(self, 'smart_columns_action'):
+                self.smart_columns_action.blockSignals(True)
+                self.smart_columns_action.setChecked(bool(self.preferences.smart_column_selection))
+                self.smart_columns_action.blockSignals(False)
             for i in range(self.tabs.count()):
                 tab = self.tabs.widget(i)
                 if isinstance(tab, DocumentTab):
                     tab.preferences = self.preferences
+                    if hasattr(tab, 'set_smart_column_selection'):
+                        tab.set_smart_column_selection(bool(self.preferences.smart_column_selection))
                     tab.render()
             self._sync_reading_mode_menu()
             if self.speech_reader:
@@ -1096,7 +1102,14 @@ class MainWindow(QMainWindow):
         self.zoom_box.valueChanged.connect(self.set_zoom_percent)
         zoom_lay.addWidget(self.zoom_box)
         larger = _nav_action('Yakınlaştır', lambda: self.zoom(1.25), 'Ctrl++', 'plus')
+        larger.setShortcuts([QKeySequence('Ctrl++'), QKeySequence('Ctrl+=')])
         zoom_lay.addWidget(self._capsule_btn(larger, icon_only=True))
+        self.reset_zoom_action = QAction(command_icon('fit_page'), 'Gerçek boyut (%100)', self)
+        self.reset_zoom_action.setProperty('_icon_key', 'fit_page')
+        self.reset_zoom_action.setShortcut(QKeySequence('Ctrl+0'))
+        self.reset_zoom_action.setToolTip('Gerçek boyut (%100)  (Ctrl+0)')
+        self.reset_zoom_action.triggered.connect(lambda _c=False: self.set_zoom_percent(100))
+        self.addAction(self.reset_zoom_action)
         zoom_lay.addWidget(self._capsule_divider())
         fit_w = _nav_action('Genişliğe sığdır', self.fit_width, icon_key='fit')
         fit_p = _nav_action('Sayfaya sığdır', self.fit_page, icon_key='fit_page')
@@ -1147,6 +1160,7 @@ class MainWindow(QMainWindow):
         self.search_box.setClearButtonEnabled(True)
         self.search_box.returnPressed.connect(self.find_text)
         self.search_box.textChanged.connect(self._on_search_text_changed)
+        self.search_box.installEventFilter(self)
         search_lay.addWidget(self.search_box)
         find_act = _nav_action('Bul', self.find_text, icon_key='search')
         find_btn = self._capsule_btn(find_act, icon_only=False)
@@ -1162,7 +1176,7 @@ class MainWindow(QMainWindow):
         focus_search = QAction(command_icon('search'), 'PDF içinde ara', self)
         focus_search.setProperty('_icon_key', 'search')
         focus_search.setShortcut(QKeySequence('Ctrl+F'))
-        focus_search.triggered.connect(lambda: (self.search_box.setFocus(), self.search_box.selectAll()))
+        focus_search.triggered.connect(self.focus_search_box)
         self.addAction(focus_search)
         prev_m = _nav_action('Önceki', self.prev_match, 'Shift+F3', 'left')
         next_m = _nav_action('Sonraki', self.next_match, 'F3', 'right')
@@ -2402,7 +2416,7 @@ class MainWindow(QMainWindow):
         add(file_menu, 'Tarama ve OCR…', self.ocr_document)
         add(file_menu, 'PDF birleştir…', self.merge_files)
         file_menu.addSeparator()
-        add(file_menu, 'Kaydet (otomatik)', self.save_notice, 'Ctrl+S')
+        add(file_menu, 'Kaydet', self.save_notice, 'Ctrl+S', icon_key='save')
         add(file_menu, 'Farklı kaydet / Dışa aktar…', self.save_as, 'Ctrl+Shift+S')
         add(file_menu, 'Yedekten geri yükle…', self.restore_from_backup)
         export = file_menu.addMenu(command_icon('export'), 'Dışa aktar')
@@ -2433,7 +2447,7 @@ class MainWindow(QMainWindow):
         add(edit, 'Yer imlerini düzenle / otomatik oluştur…', self.edit_bookmarks_dialog)
         add(edit, 'Seçili metni sil', self.remove_selection, 'Delete')
         edit.addSeparator()
-        add(edit, 'Tercihler…', self.show_preferences, 'Ctrl+K')
+        add(edit, 'Tercihler…', self.show_preferences, 'Ctrl+,', icon_key='sliders')
         words = edit.addMenu(command_icon('edit'), 'Kelime düzenleme')
         self._words_submenu = words
         add(words, 'Kelime değiştir…', self.edit_word)
@@ -2485,24 +2499,26 @@ class MainWindow(QMainWindow):
         add(annotations, 'Filigran ekle…', self.watermark_document)
 
         review = bar.addMenu('İncele')
+        add(review, 'PDF içinde ara', self.focus_search_box, 'Ctrl+F', icon_key='search')
+        add(review, 'Klasörde toplu ara…', self.batch_search)
+        review.addSeparator()
         add(review, 'Belge Otopsisi', self.audit_active)
+        add(review, 'AI Belge Asistanı…', self.ai_assistant_dialog)
         add(review, 'Yapay Zeka İzi Kontrolü…', self.ai_trace_dialog)
         add(review, 'Yapay Zeka İzlerini Sarıya Boya', self.highlight_ai_traces)
-        add(review, 'AI Belge Asistanı…', self.ai_assistant_dialog)
-        add(review, 'Çoklu PDF Vaka Odası…', self.case_room_dialog)
-        add(review, 'Kaynakça ve Alıntı (APA 7 / BibTeX / RIS)…', self.citation_dialog, icon_key='citation')
         add(review, 'Doküman Çevirisi…', self.document_translator_dialog, 'Ctrl+Shift+L')
         add(review, 'Çift Dilli PDF Çevirisi…', self.bilingual_translate_dialog)
-        add(review, 'Sesli Özet Brifing…', self.audio_briefing_dialog)
-        add(review, 'Akıllı Tablo Çıkarıcı (Excel/CSV/JSON)…', self.table_extractor_dialog)
-        add(review, 'Otomatik İzleme Klasörü…', self.watch_folder_dialog)
+        add(review, 'Kaynakça ve Alıntı (APA 7 / BibTeX / RIS)…', self.citation_dialog, icon_key='citation')
+        add(review, 'İki PDF karşılaştır…', self.compare_two)
+        add(review, 'Yorumları Başka PDF ile Birleştir…', self._merge_annotations_from_sidebar)
         add(review, 'Belge analizi', self.inspect_active)
         add(review, 'Belge bilgileri', self.show_metadata)
         review.addSeparator()
-        add(review, 'PDF içinde ara', self.find_text, 'Ctrl+F')
-        add(review, 'Klasörde toplu ara…', self.batch_search)
-        add(review, 'İki PDF karşılaştır…', self.compare_two)
-        add(review, 'Yorumları Başka PDF ile Birleştir…', self._merge_annotations_from_sidebar)
+        adv_review = review.addMenu(command_icon('sparkles'), 'Gelişmiş inceleme araçları')
+        add(adv_review, 'Çoklu PDF Vaka Odası…', self.case_room_dialog)
+        add(adv_review, 'Sesli Özet Brifing…', self.audio_briefing_dialog)
+        add(adv_review, 'Akıllı Tablo Çıkarıcı (Excel/CSV/JSON)…', self.table_extractor_dialog)
+        add(adv_review, 'Otomatik İzleme Klasörü…', self.watch_folder_dialog)
 
         security = bar.addMenu('Güvenlik')
         add(security, 'Belge Otopsisi', self.audit_active)
@@ -2537,6 +2553,8 @@ class MainWindow(QMainWindow):
         view.addAction(self.facing_action)
         view.addAction(self.smart_columns_action)
         view.addAction(self.hand_action)
+        view.addAction(self.reset_zoom_action)
+        add(view, 'Genişliğe sığdır', self.fit_width, icon_key='fit')
         add(view, 'Sayfaya sığdır', self.fit_page)
         view.addAction(self.sidebar_action)
         self.dark_theme_action = QAction(command_icon('moon'), 'Karanlık arayüz teması', self)
@@ -2604,14 +2622,93 @@ class MainWindow(QMainWindow):
                 self.activateWindow()
                 break
 
+    _DROP_IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.bmp', '.webp', '.tif', '.tiff'}
+    _DROP_DOC_EXTS = {'.docx', '.txt', '.md', '.html', '.htm'}
+    _DROP_ALL_EXTS = {'.pdf'} | _DROP_IMAGE_EXTS | _DROP_DOC_EXTS
+
+    @staticmethod
+    def _unique_converted_pdf_path(src: Path) -> Path:
+        candidate = src.with_suffix('.pdf')
+        if not candidate.exists():
+            return candidate
+        for i in range(2, 1000):
+            cand = src.with_name(f"{src.stem}_pdf_{i}.pdf")
+            if not cand.exists():
+                return cand
+        return candidate
+
+    def focus_search_box(self, *_):
+        self.search_box.setFocus()
+        self.search_box.selectAll()
+        if self.current() is None:
+            self.statusBar().showMessage(tr('Aramak için önce bir PDF açın.'), 3000)
+
+    def eventFilter(self, watched, event):
+        if watched is getattr(self, 'search_box', None) and event.type() == QEvent.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Escape:
+                self.search_box.clearFocus()
+                tab = self.current()
+                if tab is not None:
+                    tab.setFocus()
+                return True
+        return super().eventFilter(watched, event)
+
     def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls() and any(u.toLocalFile().lower().endswith('.pdf') for u in event.mimeData().urls()):
-            event.acceptProposedAction()
+        if event.mimeData().hasUrls():
+            for u in event.mimeData().urls():
+                local = u.toLocalFile()
+                if local and Path(local).suffix.lower() in self._DROP_ALL_EXTS:
+                    event.acceptProposedAction()
+                    return
 
     def dropEvent(self, event):
+        pdfs: list[Path] = []
+        images: list[Path] = []
+        docs: list[Path] = []
         for url in event.mimeData().urls():
-            f=url.toLocalFile()
-            if Path(f).is_file() and Path(f).suffix.lower()=='.pdf': self.open_path(f)
+            raw = url.toLocalFile()
+            if not raw:
+                continue
+            p = Path(raw)
+            if not p.is_file():
+                continue
+            ext = p.suffix.lower()
+            if ext == '.pdf':
+                pdfs.append(p)
+            elif ext in self._DROP_IMAGE_EXTS:
+                images.append(p)
+            elif ext in self._DROP_DOC_EXTS:
+                docs.append(p)
+        for p in pdfs:
+            self.open_path(str(p))
+        if images:
+            out_img = self._unique_converted_pdf_path(images[0])
+            try:
+                images_to_pdf([str(p) for p in images], str(out_img))
+                self.open_path(str(out_img))
+            except Exception as exc:
+                QMessageBox.warning(self, tr('Görsellerden PDF'), str(exc))
+        if docs:
+            from pdf_creator import create_pdf_from_docx, create_pdf_from_html_file, create_pdf_from_text
+            for p in docs:
+                ext = p.suffix.lower()
+                out_doc = self._unique_converted_pdf_path(p)
+                try:
+                    if ext == '.docx':
+                        create_pdf_from_docx(str(p), str(out_doc))
+                    elif ext in {'.html', '.htm'}:
+                        create_pdf_from_html_file(str(p), str(out_doc))
+                    else:
+                        raw_text = p.read_text(encoding='utf-8', errors='replace')
+                        create_pdf_from_text(
+                            raw_text,
+                            str(out_doc),
+                            title=p.stem,
+                            is_markdown=(ext == '.md'),
+                        )
+                    self.open_path(str(out_doc))
+                except Exception as exc:
+                    QMessageBox.warning(self, tr('Çoklu Biçimden PDF'), f"{p.name}: {exc}")
         event.acceptProposedAction()
 
     def _text_input_focused(self):
@@ -2641,6 +2738,10 @@ class MainWindow(QMainWindow):
         if action == 'redact': return self.redact_selection()
         if action == 'delete': return self.remove_selection()
         if action == 'paste': return self.paste_clipboard_at(tab,page,x,y)
+        if action == 'add_text_box_here': return self.insert_text_box()
+        if action == 'add_note_here': return self.insert_note()
+        if action == 'rotate_page_cw': return self._handle_thumb_action(tab, 'rotate_right', page, [page])
+        if action == 'select_all_page': return self.select_all_page()
         if action == 'toggle_smart_columns':
             return self.toggle_smart_column_selection(not bool(getattr(self.preferences, 'smart_column_selection', True)))
 

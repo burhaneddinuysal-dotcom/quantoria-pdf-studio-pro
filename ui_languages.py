@@ -265,6 +265,14 @@ EN.update({
     "Klasörü aç": "Open folder",
     "Dosya mevcut": "File exists",
     "Yeniden kaydet": "Save again",
+    "Gerçek boyut (%100)": "Actual size (100%)",
+    "Gelişmiş inceleme araçları": "Advanced review tools",
+    "Diğer seçim araçları": "More selection tools",
+    "Bu sayfayı 90° sağa döndür": "Rotate this page 90° clockwise",
+    "İkili ve çok sütunlu sayfalarda sütun düzenine göre metin seç": "Follow column layout when selecting text on multi-column pages",
+    "Aramak için önce bir PDF açın.": "Open a PDF first to search.",
+    "Düzenlemeler varsayılan olarak güvenli kopya seçeneğiyle korunur; Ctrl+S ile anında kaydedebilirsiniz. Geri alma geçmişi yalnızca bu oturumda tutulur.": "Edits are protected by the safe copy default; press Ctrl+S to save anytime. Undo history is kept for this session only.",
+    "İPUCU  Ctrl+K: Komut Paleti  •  Ctrl+O: Aç  •  Ctrl+F: Ara  •  Ctrl+0: %100  •  Ctrl+,: Tercihler  •  F4: Yan Panel": "TIP  Ctrl+K: Command Palette  •  Ctrl+O: Open  •  Ctrl+F: Search  •  Ctrl+0: 100%  •  Ctrl+,: Preferences  •  F4: Sidebar",
     "Bu çalışma modunda deneme süresi ve lisans kilidi uygulanmaz.": "Trial limits and license locks do not apply in this working mode.",
 })
 EN.update({

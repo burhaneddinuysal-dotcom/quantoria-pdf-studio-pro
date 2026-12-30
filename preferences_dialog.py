@@ -11,14 +11,15 @@ from PySide6.QtWidgets import (
 )
 from studio_preferences import Preferences, validated
 from ui_languages import LANGUAGE_CHOICES, install_languages
-from ui_theme import STYLE
+from ui_theme import DARK_STYLE, STYLE
 
 
 class PreferencesDialog(QDialog):
     def __init__(self, preferences, voices=(), parent=None):
         super().__init__(parent)
         self.setWindowTitle("Quantoria • Tercihler")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        is_dark = bool(getattr(parent, "dark_mode", False))
+        self.setStyleSheet(DARK_STYLE if is_dark else (STYLE + "QDialog { background:#f3f5fa; }"))
         self.resize(820, 570)
         self.original = preferences
         self.fields = {}
@@ -71,7 +72,7 @@ class PreferencesDialog(QDialog):
         check(form, "restore_session", "Açık sekmeleri ve oturumu yeniden açılışta geri yükle")
         check(form, "confirm_close", "Birden çok PDF kapatılmadan önce sor")
         number(form, "recent_limit", "Son kullanılan belge sayısı", 0, 100)
-        info = QLabel("PDF düzenlemeleri işlem tamamlandığında aynı dosyaya kaydedilir. Geri alma geçmişi yalnızca bu oturumda tutulur.")
+        info = QLabel("Düzenlemeler varsayılan olarak güvenli kopya seçeneğiyle korunur; Ctrl+S ile anında kaydedebilirsiniz. Geri alma geçmişi yalnızca bu oturumda tutulur.")
         info.setWordWrap(True)
         form.addRow(info)
         self.clear_history = QPushButton("Son kullanılanları ve görünüm geçmişini temizle")
@@ -83,6 +84,7 @@ class PreferencesDialog(QDialog):
               [(str(value) + "%", str(value)) for value in (50, 75, 100, 115, 125, 150, 200)])
         combo(form, "render_quality", "Görüntü kalitesi", [("Standart", 1), ("Yüksek (2×)", 2)])
         combo(form, "appearance", "Sayfa renkleri", [("Özgün renkler", "normal"), ("Gece görünümü", "night"), ("Sepya", "sepia")])
+        check(form, "smart_column_selection", "İkili ve çok sütunlu sayfalarda sütun düzenine göre metin seç")
         number(form, "font_size", "Arayüz yazı boyutu", 8, 18)
         info = QLabel("Renk ve kalite ayarları yalnızca ekrandaki görünümü değiştirir; PDF içeriğine uygulanmaz.")
         info.setWordWrap(True)

@@ -300,6 +300,7 @@ class ClickablePage(QLabel):
         self._triple_deadline = 0.0
         self._double_point = None
         self._pan_last = None
+        self._middle_panning = False
         self._hovered_link_hint = ""
         self._hovered_annot_xref = None
         self.active_annot_rect = None
@@ -399,6 +400,12 @@ class ClickablePage(QLabel):
         self.update()
 
     def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._middle_panning = True
+            self._pan_last = event.globalPosition()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             if self.interaction_mode == "hand":
                 self._pan_last = event.globalPosition()
@@ -430,6 +437,12 @@ class ClickablePage(QLabel):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._middle_panning and (event.buttons() & Qt.MouseButton.MiddleButton) and self._pan_last is not None:
+            delta = event.globalPosition() - self._pan_last
+            self._pan_last = event.globalPosition()
+            self.pan_requested.emit(int(round(delta.x())), int(round(delta.y())))
+            event.accept()
+            return
         if (event.buttons() & Qt.MouseButton.LeftButton):
             if self.interaction_mode == "hand" and self._pan_last is not None:
                 delta = event.globalPosition() - self._pan_last
@@ -485,6 +498,14 @@ class ClickablePage(QLabel):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.MiddleButton and self._middle_panning:
+            self._middle_panning = False
+            self._pan_last = None
+            self.setCursor(
+                Qt.CursorShape.OpenHandCursor if self.interaction_mode == "hand" else Qt.CursorShape.IBeamCursor
+            )
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             if self.interaction_mode == "hand":
                 self._pan_last = None
@@ -581,43 +602,66 @@ class ClickablePage(QLabel):
 
     def _context_menu(self):
         menu = QMenu(self)
-        actions = [
-            ('Kopyala', 'copy'),
-            ('Biçimlendirmeyle birlikte kopyala', 'copy_rich'),
-            ('Alıntı olarak kopyala (APA 7)', 'quote'),
-            ('Kaynakça ve Alıntı (APA 7 / BibTeX / RIS)…', 'citation'),
-            ('Seçimi dışa aktar…', 'export_selection'),
-            ('Buradan sesli oku', 'read_from_here'),
-            ('---', ''),
-            ('Metni düzenle…', 'edit'),
-            ('Bu bloğu düzenle…', 'edit_block'),
-            ('Metni vurgula', 'highlight'),
-            ('Metnin üstünü çiz', 'strikeout'),
-            ('Metni değiştirmek için not ekle…', 'replacement_note'),
-            ('Metne not ekle…', 'comment'),
-            ('---', ''),
-            ('Yer imi ekle…', 'bookmark'),
-            ('Bağlantı oluştur…', 'link'),
-            ('---', ''),
-            ('Akıllı düzeltme öner…', 'smart_fix'),
-            ('Türkçe yazımı kontrol et…', 'spellcheck'),
-            ('Seçili metni çevir…', 'translate'),
-            ('DOI / kaynak kontrolü…', 'source_check'),
-            ('---', ''),
-            ('Seçili metni sil', 'delete'),
-            ('Panodaki metni ekle', 'paste'),
-        ]
-        for title, key in actions:
-            if title == '---':
-                menu.addSeparator()
-                continue
-            action = menu.addAction(command_icon(key), title)
-            # Bookmark, paste, read-from-here, block edit, and citation dialog work without text selection.
-            enabled = bool(self._selection_available()) or key in {'bookmark', 'paste', 'read_from_here', 'edit_block', 'citation'}
-            action.setEnabled(enabled)
-            action.triggered.connect(lambda checked=False, k=key: self.context_action.emit(k, self.page_index, *self.last_click))
+        has_sel = bool(self._selection_available())
+
+        def _add(target_menu, title, key, icon_key=None):
+            act = target_menu.addAction(command_icon(icon_key or key), tr(title))
+            act.triggered.connect(
+                lambda checked=False, k=key: self.context_action.emit(k, self.page_index, *self.last_click)
+            )
+            return act
+
+        if has_sel:
+            for title, key in (
+                ('Kopyala', 'copy'),
+                ('Metni vurgula', 'highlight'),
+                ('Metne not ekle…', 'comment'),
+                ('Seçili metni çevir…', 'translate'),
+                ('Metni düzenle…', 'edit'),
+                ('Buradan sesli oku', 'read_from_here'),
+                ('Kalıcı karart…', 'redact'),
+            ):
+                _add(menu, title, key)
+            menu.addSeparator()
+            more_sel = menu.addMenu(command_icon('sparkles'), tr('Diğer seçim araçları'))
+            for title, key in (
+                ('Biçimlendirmeyle birlikte kopyala', 'copy_rich'),
+                ('Alıntı olarak kopyala (APA 7)', 'quote'),
+                ('Kaynakça ve Alıntı (APA 7 / BibTeX / RIS)…', 'citation'),
+                ('Seçimi dışa aktar…', 'export_selection'),
+                ('---', ''),
+                ('Metnin üstünü çiz', 'strikeout'),
+                ('Metni değiştirmek için not ekle…', 'replacement_note'),
+                ('Bağlantı oluştur…', 'link'),
+                ('Bu bloğu düzenle…', 'edit_block'),
+                ('---', ''),
+                ('Akıllı düzeltme öner…', 'smart_fix'),
+                ('Türkçe yazımı kontrol et…', 'spellcheck'),
+                ('DOI / kaynak kontrolü…', 'source_check'),
+                ('---', ''),
+                ('Seçili metni sil', 'delete'),
+            ):
+                if title == '---':
+                    more_sel.addSeparator()
+                else:
+                    _add(more_sel, title, key)
+            menu.addSeparator()
+            _add(menu, 'Yer imi ekle…', 'bookmark')
+            _add(menu, 'Panodaki metni ekle', 'paste')
+        else:
+            _add(menu, 'Buradan sesli oku', 'read_from_here')
+            _add(menu, 'Bu bloğu düzenle…', 'edit_block')
+            _add(menu, 'Metin kutusu ekle…', 'add_text_box_here', 'text_box')
+            _add(menu, 'Yapışkan not ekle…', 'add_note_here', 'note')
+            _add(menu, 'Panodaki metni ekle', 'paste')
+            _add(menu, 'Yer imi ekle…', 'bookmark')
+            menu.addSeparator()
+            _add(menu, 'Bu sayfayı 90° sağa döndür', 'rotate_page_cw', 'rotate_cw')
+            _add(menu, 'Sayfadaki tüm metni seç', 'select_all_page', 'select_all')
+            _add(menu, 'Kaynakça ve Alıntı (APA 7 / BibTeX / RIS)…', 'citation')
+
         menu.addSeparator()
-        smart_col_act = menu.addAction(tr('Sütun düzenine göre metin seç'))
+        smart_col_act = menu.addAction(command_icon('text'), tr('Sütun düzenine göre metin seç'))
         smart_col_act.setCheckable(True)
         smart_col_act.setChecked(bool(self.smart_column_selection))
         smart_col_act.triggered.connect(

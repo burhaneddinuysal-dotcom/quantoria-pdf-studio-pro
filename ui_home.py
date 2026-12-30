@@ -211,7 +211,7 @@ class HomePage(QScrollArea):
         drop_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         drop_sub.setWordWrap(True)
         drop_lay.addWidget(drop_sub)
-        drop_badge = QLabel('PDF  •  DOCX  •  XLSX  •  PNG / JPG')
+        drop_badge = QLabel('PDF  •  DOCX  •  TXT / MD / HTML  •  PNG / JPG')
         drop_badge.setObjectName('dropBadge')
         drop_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         drop_lay.addWidget(drop_badge, 0, Qt.AlignmentFlag.AlignCenter)
@@ -286,7 +286,7 @@ class HomePage(QScrollArea):
         self.refresh_recent()
 
         hint = QLabel(
-            tr('İPUCU  Ctrl+K: Komut Paleti  •  Ctrl+O: Aç  •  Ctrl+F: Ara  •  Ctrl+P: Yazdır  •  F4: Yan Panel')
+            tr('İPUCU  Ctrl+K: Komut Paleti  •  Ctrl+O: Aç  •  Ctrl+F: Ara  •  Ctrl+0: %100  •  Ctrl+,: Tercihler  •  F4: Yan Panel')
         )
         hint.setObjectName('homeHint')
         hint.setWordWrap(True)
