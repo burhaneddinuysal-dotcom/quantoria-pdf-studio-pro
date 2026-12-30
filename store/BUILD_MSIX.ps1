@@ -2,7 +2,7 @@
 param(
   [Parameter(Mandatory=$true)][string]$IdentityName,
   [Parameter(Mandatory=$true)][string]$Publisher,
-  [string]$Version = '1.0.4.0',
+  [string]$Version = '1.0.5.0',
   [string]$PublisherDisplayName = 'Quantoria Labs',
   [string]$DisplayName = 'Quantoria PDF Studio Pro',
   [switch]$Release,

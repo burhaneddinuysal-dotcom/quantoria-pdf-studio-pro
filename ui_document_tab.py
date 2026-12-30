@@ -289,6 +289,7 @@ class ClickablePage(QLabel):
         self.annotations_provider = annotations_provider
         self.zoom = 1.0
         self.interaction_mode = "select"
+        self.smart_column_selection = True
         self.start = None
         self.end = None
         self.last_click = (50.0, 50.0)
@@ -615,6 +616,13 @@ class ClickablePage(QLabel):
             enabled = bool(self._selection_available()) or key in {'bookmark', 'paste', 'read_from_here', 'edit_block', 'citation'}
             action.setEnabled(enabled)
             action.triggered.connect(lambda checked=False, k=key: self.context_action.emit(k, self.page_index, *self.last_click))
+        menu.addSeparator()
+        smart_col_act = menu.addAction(tr('Sütun düzenine göre metin seç'))
+        smart_col_act.setCheckable(True)
+        smart_col_act.setChecked(bool(self.smart_column_selection))
+        smart_col_act.triggered.connect(
+            lambda checked=False: self.context_action.emit('toggle_smart_columns', self.page_index, *self.last_click)
+        )
         return menu
 
     def contextMenuEvent(self, event):
@@ -685,6 +693,7 @@ class DocumentTab(QWidget):
         self.refresh_opened_fingerprint()
         self.interaction_mode = "select"
         self.facing_mode = False
+        self.smart_column_selection = bool(getattr(self.preferences, "smart_column_selection", True))
         self.selection = None
         self.selection_pages = {}
         self._selection_is_full_page = False
@@ -1432,6 +1441,14 @@ class DocumentTab(QWidget):
         self._rebuild_page_grid()
         self._resize_pages()
 
+    def set_smart_column_selection(self, enabled: bool):
+        enabled = bool(enabled)
+        self.smart_column_selection = enabled
+        self._words_cache.clear()
+        for label in self.page_labels:
+            label.smart_column_selection = enabled
+        self.clear_selection()
+
     def _rebuild_page_grid(self):
         while self.pages_layout.count():
             self.pages_layout.takeAt(0)
@@ -1602,6 +1619,7 @@ class DocumentTab(QWidget):
             label = ClickablePage(i, self.page_words, self.page_links, self.page_annotations)
             label.zoom = self.zoom
             label.appearance = self.preferences.appearance
+            label.smart_column_selection = self.smart_column_selection
             label._managed_selection = True
             label._has_document_selection = lambda: bool(self.selection)
             label.set_interaction_mode(self.interaction_mode)
@@ -1627,7 +1645,9 @@ class DocumentTab(QWidget):
 
     def page_words(self, index):
         if index not in self._words_cache:
-            self._words_cache[index] = words_on_page(self.path, index, self.password)
+            self._words_cache[index] = words_on_page(
+                self.path, index, self.password, smart_columns=self.smart_column_selection
+            )
         self._words_cache.move_to_end(index)
         while len(self._words_cache) > 32:
             self._words_cache.popitem(last=False)

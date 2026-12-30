@@ -133,6 +133,16 @@ class CommandPaletteDialog(QDialog):
                 extra_terms="two page spread",
                 callback=lambda: self.owner.toggle_facing_mode(),
             )
+        if hasattr(self.owner, "toggle_smart_column_selection"):
+            self._add_entry(
+                title=f"[{tr('Hızlı Eylem')}]  {tr('Sütun düzenine göre metin seç')}",
+                subtitle=tr("İkili ve çok sütunlu PDF sayfalarında metni sütun okuma sırasına göre seçin"),
+                icon_key="text",
+                raw_title="Sütun düzenine göre metin seç",
+                aliases="sutun kolon column iki sutunlu ikili metin secim reading order",
+                extra_terms="smart column text selection",
+                callback=lambda: self.owner.toggle_smart_column_selection(),
+            )
         if hasattr(self.owner, "quick_translate_selection"):
             self._add_entry(
                 title=f"[{tr('Hızlı Eylem')}]  {tr('Seçili Metni Anında Çevir')}",

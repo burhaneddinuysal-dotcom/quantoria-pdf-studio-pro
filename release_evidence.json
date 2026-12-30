@@ -27,7 +27,7 @@
   },
   "wack": {
     "status": "pass",
-    "evidence": "2026-12-29: Release MSIX WACK OVERALL_RESULT=PASS (app=QuantoriaLabs.QuantoriaPDFStudioPro, rapor=wack_report.xml)."
+    "evidence": "2026-12-30: Release MSIX WACK OVERALL_RESULT=PASS (app=QuantoriaLabs.QuantoriaPDFStudioPro, rapor=wack_report.xml)."
   },
   "partner_center_identity_and_privacy_url": {
     "status": "pass",

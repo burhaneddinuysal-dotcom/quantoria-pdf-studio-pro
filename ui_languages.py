@@ -258,6 +258,10 @@ from studio_language_catalog import EN_STUDIO
 EN.update(EN_STUDIO)
 EN.update({
     "Geliştirme • Tüm özellikler açık": "Development • All features unlocked",
+    "Sütun düzenine göre metin seç": "Smart column text selection",
+    "İkili ve çok sütunlu PDF sayfalarında metni sütun okuma sırasına göre seçin": "Follow column reading order when selecting text in two-column or multi-column PDFs",
+    "Sütun düzenine göre akıllı metin seçimi etkin": "Smart column text selection enabled",
+    "Satır bazlı klasik metin seçimi etkin": "Classic line-by-line text selection enabled",
     "Bu çalışma modunda deneme süresi ve lisans kilidi uygulanmaz.": "Trial limits and license locks do not apply in this working mode.",
 })
 EN.update({

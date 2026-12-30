@@ -1116,6 +1116,12 @@ class MainWindow(QMainWindow):
         self.facing_action.setCheckable(True)
         self.facing_action.setToolTip('İki sayfayı yan yana görüntüleyin')
         self.facing_action.toggled.connect(self.toggle_facing_mode)
+        self.smart_columns_action = QAction(command_icon('text'), 'Sütun düzenine göre metin seç', self)
+        self.smart_columns_action.setProperty('_icon_key', 'text')
+        self.smart_columns_action.setCheckable(True)
+        self.smart_columns_action.setChecked(bool(getattr(self.preferences, 'smart_column_selection', True)))
+        self.smart_columns_action.setToolTip('İkili ve çok sütunlu PDF sayfalarında metni sütun okuma sırasına göre seçin')
+        self.smart_columns_action.toggled.connect(self.toggle_smart_column_selection)
         self.sidebar_action = QAction(command_icon('sidebar'), 'Yan Panel', self)
         self.sidebar_action.setProperty('_icon_key', 'sidebar')
         self.sidebar_action.setShortcut(QKeySequence('F4'))
@@ -2032,6 +2038,28 @@ class MainWindow(QMainWindow):
             tab.set_facing_mode(bool(checked))
             self.refresh()
 
+    def toggle_smart_column_selection(self, checked=None):
+        if checked is None:
+            checked = not bool(getattr(self.preferences, 'smart_column_selection', True))
+        checked = bool(checked)
+        self.preferences = self.preference_store.save(
+            replace(self.preferences, smart_column_selection=checked)
+        )
+        if hasattr(self, 'smart_columns_action'):
+            self.smart_columns_action.blockSignals(True)
+            self.smart_columns_action.setChecked(checked)
+            self.smart_columns_action.blockSignals(False)
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if isinstance(w, DocumentTab):
+                w.set_smart_column_selection(checked)
+        self.statusBar().showMessage(
+            tr('Sütun düzenine göre akıllı metin seçimi etkin')
+            if checked
+            else tr('Satır bazlı klasik metin seçimi etkin'),
+            3000,
+        )
+
     def fit_page(self):
         tab = self.require()
         if tab:
@@ -2501,6 +2529,7 @@ class MainWindow(QMainWindow):
         view = bar.addMenu('Görünüm')
         add(view, 'Bölünmüş görünüm (Yan yana)', self.toggle_split_view)
         view.addAction(self.facing_action)
+        view.addAction(self.smart_columns_action)
         view.addAction(self.hand_action)
         add(view, 'Sayfaya sığdır', self.fit_page)
         view.addAction(self.sidebar_action)
@@ -2606,6 +2635,8 @@ class MainWindow(QMainWindow):
         if action == 'redact': return self.redact_selection()
         if action == 'delete': return self.remove_selection()
         if action == 'paste': return self.paste_clipboard_at(tab,page,x,y)
+        if action == 'toggle_smart_columns':
+            return self.toggle_smart_column_selection(not bool(getattr(self.preferences, 'smart_column_selection', True)))
 
     def _selected_text_or_notice(self):
         tab = self.current()
@@ -3679,6 +3710,8 @@ class MainWindow(QMainWindow):
             tab.set_interaction_mode('hand')
         if hasattr(self, 'facing_action') and self.facing_action.isChecked():
             tab.set_facing_mode(True)
+        if hasattr(self, 'smart_columns_action'):
+            tab.set_smart_column_selection(self.smart_columns_action.isChecked())
         self.tabs.setCurrentIndex(self.tabs.addTab(tab, section_icon("document"), Path(path).name))
         self.tabs.setTabToolTip(self.tabs.indexOf(tab), path)
         self.preference_store.remember_file(path)

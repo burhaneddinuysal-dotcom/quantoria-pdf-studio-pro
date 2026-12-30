@@ -32,6 +32,7 @@ class Preferences:
     comment_author: str = ""
     recent_limit: int = 20
     restore_session: bool = True
+    smart_column_selection: bool = True
 
 
 def validated(values):

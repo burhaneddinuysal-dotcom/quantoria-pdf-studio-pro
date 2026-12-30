@@ -1082,7 +1082,311 @@ def find_word_at(path: str, page_index: int, x: float, y: float, password: str |
         doc.close()
 
 
-def words_on_page(path: str, page_index: int, password: str | None = None):
+_COLUMN_REGION_STRIDE = 100000
+
+
+def _group_visual_rows(word_list) -> list[list[tuple]]:
+    """Group words into visual horizontal rows (top-to-bottom, left-to-right)."""
+    if not word_list:
+        return []
+    ordered = sorted(
+        word_list,
+        key=lambda w: ((float(w[1]) + float(w[3])) * 0.5, float(w[0])),
+    )
+    rows: list[tuple[float, float, list[tuple]]] = []
+    for w in ordered:
+        wy0, wy1 = float(w[1]), float(w[3])
+        wh = max(1.0, wy1 - wy0)
+        placed = False
+        for i in range(len(rows) - 1, -1, -1):
+            ry0, ry1, rwords = rows[i]
+            rh = max(1.0, ry1 - ry0)
+            overlap = min(ry1, wy1) - max(ry0, wy0)
+            if overlap >= 0.45 * min(rh, wh):
+                rwords.append(w)
+                rows[i] = (min(ry0, wy0), max(ry1, wy1), rwords)
+                placed = True
+                break
+            if ry1 < wy0 - wh:
+                break
+        if not placed:
+            rows.append((wy0, wy1, [w]))
+    rows.sort(key=lambda r: (r[0], r[1]))
+    return [sorted(rwords, key=lambda w: (float(w[0]), float(w[1]))) for _, _, rwords in rows]
+
+
+def _merged_x_intervals(word_list) -> list[tuple[float, float]]:
+    if not word_list:
+        return []
+    iv = sorted((float(w[0]), float(w[2])) for w in word_list)
+    merged = [iv[0]]
+    for a, b in iv[1:]:
+        pa, pb = merged[-1]
+        if a <= pb:
+            if b > pb:
+                merged[-1] = (pa, b)
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def _split_valid_direct_gutters(word_list, median_h: float) -> list[list[tuple]] | None:
+    """Split words at all valid zero-crossing vertical gutters (left-to-right)."""
+    merged = _merged_x_intervals(word_list)
+    if len(merged) < 2:
+        return None
+    min_gutter = max(10.0, median_h * 0.95)
+    two_row_gutter = max(16.0, median_h * 1.4)
+
+    cuts: list[float] = []
+    for (_, prev_x1), (next_x0, _) in zip(merged, merged[1:]):
+        gw = next_x0 - prev_x1
+        if gw < min_gutter:
+            continue
+        mid = (prev_x1 + next_x0) * 0.5
+        left_w = [w for w in word_list if (float(w[0]) + float(w[2])) * 0.5 < mid]
+        right_w = [w for w in word_list if (float(w[0]) + float(w[2])) * 0.5 >= mid]
+        if not left_w or not right_w:
+            continue
+        rows_l = len(_group_visual_rows(left_w))
+        rows_r = len(_group_visual_rows(right_w))
+        if rows_l < 2 or rows_r < 2:
+            continue
+        min_yl = min(float(w[1]) for w in left_w)
+        max_yl = max(float(w[3]) for w in left_w)
+        min_yr = min(float(w[1]) for w in right_w)
+        max_yr = max(float(w[3]) for w in right_w)
+        if min(max_yl, max_yr) - max(min_yl, min_yr) < median_h * 0.5:
+            continue
+        if min(rows_l, rows_r) == 2 and gw < two_row_gutter:
+            continue
+        cuts.append(mid)
+
+    if not cuts:
+        return None
+
+    # Validate each resulting column segment when there are multiple cuts.
+    buckets: list[list[tuple]] = [[] for _ in range(len(cuts) + 1)]
+    for w in word_list:
+        cx = (float(w[0]) + float(w[2])) * 0.5
+        idx = 0
+        while idx < len(cuts) and cx >= cuts[idx]:
+            idx += 1
+        buckets[idx].append(w)
+    buckets = [b for b in buckets if b]
+    return buckets if len(buckets) >= 2 else None
+
+
+def _find_band_gutter_candidates(rows: list[list[tuple]], min_gutter: float) -> list[tuple[float, float, int]]:
+    """Find candidate vertical gutter intervals (g0, g1, clean_both_sides_rows)."""
+    if len(rows) < 4:
+        return []
+    all_x0 = min(float(w[0]) for r in rows for w in r)
+    all_x1 = max(float(w[2]) for r in rows for w in r)
+    start_bin = int(all_x0)
+    end_bin = int(all_x1) + 1
+    width = end_bin - start_bin
+    if width < int(min_gutter) + 2 or width > 5000:
+        return []
+
+    left_counts = [0] * width
+    right_counts = [0] * width
+    both_clean = [0] * width
+
+    for r in rows:
+        if len(r) < 2:
+            continue
+        r_min_x = float(r[0][0])
+        r_max_x = max(float(w[2]) for w in r)
+        # Mark words covering integer bins inside this row
+        covered = [False] * width
+        for w in r:
+            b0 = max(0, int(float(w[0])) - start_bin)
+            b1 = min(width, int(float(w[2])) + 1 - start_bin)
+            for b in range(b0, b1):
+                covered[b] = True
+        b_lo = max(0, int(r_min_x) - start_bin)
+        b_hi = min(width, int(r_max_x) - start_bin)
+        for b in range(b_lo, b_hi):
+            if not covered[b]:
+                x_val = start_bin + b
+                if r_min_x < x_val < r_max_x:
+                    left_counts[b] += 1
+                    right_counts[b] += 1
+                    both_clean[b] += 1
+
+    # Contiguous bins where >= 2 rows cleanly have text on both sides of the bin.
+    active = [both_clean[b] >= 2 for b in range(width)]
+    candidates: list[tuple[float, float, int]] = []
+    b = 0
+    while b < width:
+        if not active[b]:
+            b += 1
+            continue
+        j = b
+        best_c = both_clean[b]
+        while j < width and active[j]:
+            if both_clean[j] > best_c:
+                best_c = both_clean[j]
+            j += 1
+        gw = float(j - b)
+        if gw >= min_gutter:
+            candidates.append((float(start_bin + b), float(start_bin + j), best_c))
+        b = j
+
+    candidates.sort(key=lambda item: (item[2], item[1] - item[0]), reverse=True)
+    return candidates[:3]
+
+
+def _row_is_columnar(row: list[tuple], g0: float, g1: float, min_gutter: float) -> bool:
+    """Return True if a visual row does not span across vertical gutter (g0, g1)."""
+    mid = (g0 + g1) * 0.5
+    max_left_x1 = None
+    min_right_x0 = None
+    for w in row:
+        x0, x1 = float(w[0]), float(w[2])
+        if x0 < mid < x1:
+            return False
+        if x1 <= mid:
+            if max_left_x1 is None or x1 > max_left_x1:
+                max_left_x1 = x1
+        else:
+            if min_right_x0 is None or x0 < min_right_x0:
+                min_right_x0 = x0
+    if max_left_x1 is not None and min_right_x0 is not None:
+        if (min_right_x0 - max_left_x1) < min_gutter:
+            return False
+    return True
+
+
+def _split_horizontal_bands(word_list, median_h: float) -> list[list[tuple]] | None:
+    """Separate full-width spanning bands (titles/abstracts/footers) from columnar bands."""
+    rows = _group_visual_rows(word_list)
+    if len(rows) < 4:
+        return None
+    min_gutter = max(10.0, median_h * 0.95)
+    strict_two_row_gutter = max(24.0, median_h * 2.0)
+
+    candidates = _find_band_gutter_candidates(rows, min_gutter)
+    for g0, g1, _score in candidates:
+        mid = (g0 + g1) * 0.5
+        tags = [_row_is_columnar(r, g0, g1, min_gutter) for r in rows]
+        bands: list[tuple[bool, list[list[tuple]]]] = []
+        for is_col, r in zip(tags, rows):
+            if bands and bands[-1][0] == is_col:
+                bands[-1][1].append(r)
+            else:
+                bands.append((is_col, [r]))
+        if len(bands) < 2:
+            continue
+
+        # At least one columnar band must strictly split at (g0, g1).
+        valid_columnar = False
+        for is_col, b_rows in bands:
+            if not is_col:
+                continue
+            b_words = [w for r in b_rows for w in r]
+            left_w = [w for w in b_words if (float(w[0]) + float(w[2])) * 0.5 < mid]
+            right_w = [w for w in b_words if (float(w[0]) + float(w[2])) * 0.5 >= mid]
+            if not left_w or not right_w:
+                continue
+            rows_l = len(_group_visual_rows(left_w))
+            rows_r = len(_group_visual_rows(right_w))
+            min_yl = min(float(w[1]) for w in left_w)
+            max_yl = max(float(w[3]) for w in left_w)
+            min_yr = min(float(w[1]) for w in right_w)
+            max_yr = max(float(w[3]) for w in right_w)
+            if min(max_yl, max_yr) - max(min_yl, min_yr) < median_h * 0.5:
+                continue
+            gap_l = max(float(w[2]) for w in left_w)
+            gap_r = min(float(w[0]) for w in right_w)
+            actual_gw = gap_r - gap_l
+            if (min(rows_l, rows_r) >= 3 and actual_gw >= min_gutter) or (
+                min(rows_l, rows_r) >= 2 and actual_gw >= strict_two_row_gutter
+            ):
+                valid_columnar = True
+                break
+
+        if valid_columnar:
+            # Merge consecutive non-columnar / weak single-side rows properly while preserving band order.
+            return [[w for r in b_rows for w in r] for _, b_rows in bands if b_rows]
+
+    return None
+
+
+def _decompose_regions(word_list, median_h: float, depth: int = 0) -> list[list[tuple]]:
+    if depth >= 6 or len(word_list) <= 1:
+        return [word_list]
+    direct = _split_valid_direct_gutters(word_list, median_h)
+    if direct is not None:
+        regions: list[list[tuple]] = []
+        for col in direct:
+            regions.extend(_decompose_regions(col, median_h, depth + 1))
+        return regions
+    bands = _split_horizontal_bands(word_list, median_h)
+    if bands is not None:
+        regions = []
+        for band in bands:
+            regions.extend(_decompose_regions(band, median_h, depth + 1))
+        return regions
+    return [word_list]
+
+
+def order_words_reading_flow(words, page_width: float | None = None) -> list[tuple]:
+    """Reorder PDF words into true column / band reading order.
+
+    Pure function independent of Qt. Preserves rotated/vertical text untouched
+    and encodes distinct column/band regions in ``block_no`` using
+    ``_COLUMN_REGION_STRIDE`` so line/paragraph selection and nearest-word lookup
+    never bleed across columns.
+    """
+    del page_width  # Reserved for future page-geometry heuristics.
+    if not words:
+        return []
+
+    raw = [tuple(w) for w in words]
+    multi_char = [w for w in raw if len(str(w[4])) >= 2]
+    if len(multi_char) >= 2:
+        vertical_count = sum(
+            1 for w in multi_char if (float(w[3]) - float(w[1])) > (float(w[2]) - float(w[0])) * 1.2
+        )
+        if vertical_count > len(multi_char) * 0.5:
+            return raw
+
+    heights = sorted(max(1.0, float(w[3]) - float(w[1])) for w in raw)
+    median_h = heights[len(heights) // 2]
+    median_h = max(6.0, min(24.0, median_h))
+
+    regions = _decompose_regions(raw, median_h, 0)
+    ordered: list[tuple] = []
+    for region_id, region_words in enumerate(regions):
+        if not region_words:
+            continue
+        rows = _group_visual_rows(region_words)
+        block_map: dict[int, int] = {}
+        next_block = 0
+        for line_idx, row in enumerate(rows):
+            orig_block = int(row[0][5]) if len(row[0]) >= 6 else 0
+            if orig_block not in block_map:
+                block_map[orig_block] = min(next_block, _COLUMN_REGION_STRIDE - 1)
+                next_block += 1
+            encoded_block = region_id * _COLUMN_REGION_STRIDE + block_map[orig_block]
+            for word_idx, w in enumerate(row):
+                base = (
+                    float(w[0]),
+                    float(w[1]),
+                    float(w[2]),
+                    float(w[3]),
+                    str(w[4]),
+                    encoded_block,
+                    line_idx,
+                    word_idx,
+                )
+                ordered.append(base + w[8:] if len(w) > 8 else base)
+    return ordered
+
+
+def words_on_page(path: str, page_index: int, password: str | None = None, *, smart_columns: bool = True):
     """Return selectable PDF words in page coordinates (top-left origin)."""
     import fitz
     with fitz.open(path) as document:
@@ -1090,7 +1394,11 @@ def words_on_page(path: str, page_index: int, password: str | None = None):
             raise ValueError('PDF parolası hatalı.')
         if not 0 <= page_index < len(document):
             raise ValueError('Geçersiz sayfa.')
-        return [tuple(word) for word in document[page_index].get_text('words',sort=True)]
+        page = document[page_index]
+        raw = [tuple(word) for word in page.get_text('words', sort=True)]
+        if smart_columns:
+            return order_words_reading_flow(raw, page_width=float(page.rect.width))
+        return raw
 
 
 def selected_word_range(words, start, end):
@@ -1101,36 +1409,94 @@ def selected_word_range(words, start, end):
     """
     if not words:
         return '', [], None
-    def nearest(point):
-        px,py=point
-        def distance(w):
-            x0,y0,x1,y1=w[:4]
-            return (max(x0-px,0,px-x1)**2+max(y0-py,0,py-y1)**2)
-        return min(range(len(words)),key=lambda i:distance(words[i]))
-    first,last=sorted((nearest(start),nearest(end)))
-    selected=words[first:last+1]
-    output=[]
-    previous=None
-    for w in selected:
-        block,line=w[5:7]
-        if previous is not None:
-            output.append('\n' if previous!=(block,line) else ' ')
-        output.append(w[4])
-        previous=(block,line)
-    rects=[tuple(map(float,w[:4])) for w in selected]
-    bbox=(min(r[0] for r in rects), min(r[1] for r in rects),
-          max(r[2] for r in rects), max(r[3] for r in rects))
-    return ''.join(output),rects,bbox
+    first_idx = nearest_word_index(words, start)
+    last_idx = nearest_word_index(words, end)
+    if first_idx is None or last_idx is None:
+        return '', [], None
+    return selected_words_slice(words, first_idx, last_idx)
 
 
 def nearest_word_index(words, point: tuple[float, float]) -> int | None:
-    """Return index of the nearest word in ``words`` to PDF coordinate ``point``."""
+    """Return index of the nearest word in ``words`` to PDF coordinate ``point``.
+
+    When words carry multi-column region IDs (via ``_COLUMN_REGION_STRIDE``),
+    points inside a column's horizontal bounding box are clamped to that column
+    so trailing whitespace on short lines never snaps into a neighboring column.
+    """
     if not words:
         return None
     px, py = float(point[0]), float(point[1])
 
+    # 1. Exact hit check
+    for i, w in enumerate(words):
+        if float(w[0]) <= px <= float(w[2]) and float(w[1]) <= py <= float(w[3]):
+            return i
+
+    # 2. Region-aware column clamping when multiple regions exist
+    regions: dict[int, list[int]] = {}
+    for i, w in enumerate(words):
+        rid = (int(w[5]) // _COLUMN_REGION_STRIDE) if len(w) >= 6 else 0
+        regions.setdefault(rid, []).append(i)
+
+    candidate_indices: list[int] | None = None
+    if len(regions) >= 2:
+        region_boxes: list[tuple[int, float, float, float, float, float]] = []
+        matching: list[tuple[int, float, float, int]] = []
+        for rid, idxs in regions.items():
+            rx0 = min(float(words[i][0]) for i in idxs)
+            ry0 = min(float(words[i][1]) for i in idxs)
+            rx1 = max(float(words[i][2]) for i in idxs)
+            ry1 = max(float(words[i][3]) for i in idxs)
+            heights = sorted(max(1.0, float(words[i][3]) - float(words[i][1])) for i in idxs)
+            rh = max(6.0, min(24.0, heights[len(heights) // 2]))
+            region_boxes.append((rid, rx0, ry0, rx1, ry1, rh))
+            if (rx0 - 4.0) <= px <= (rx1 + 4.0) and (ry0 - rh) <= py <= (ry1 + rh):
+                inside_y = 0 if (ry0 <= py <= ry1) else 1
+                width = rx1 - rx0
+                center_dist = abs(((rx0 + rx1) * 0.5) - px)
+                matching.append((inside_y, width, center_dist, rid))
+        if matching:
+            matching.sort()
+            candidate_indices = regions[matching[0][3]]
+        else:
+            # Cursor is in a vertical gutter or margin: assign to the closest
+            # horizontally aligned column covering py vertically so dragging into
+            # a column gutter near a short line stays on that line and column.
+            y_covered = [
+                (
+                    0 if (ry0 <= py <= ry1) else 1,
+                    max(rx0 - px, 0.0, px - rx1),
+                    rx1 - rx0,
+                    rid,
+                )
+                for rid, rx0, ry0, rx1, ry1, rh in region_boxes
+                if (ry0 - rh) <= py <= (ry1 + rh)
+            ]
+            if y_covered:
+                y_covered.sort()
+                candidate_indices = regions[y_covered[0][3]]
+
+    if candidate_indices is not None:
+        # Prefer words vertically overlapping py inside the chosen column.
+        row_overlap = [
+            i for i in candidate_indices
+            if (float(words[i][1]) - 2.0) <= py <= (float(words[i][3]) + 2.0)
+        ]
+        if row_overlap:
+            def _row_dist(i):
+                x0, y0, x1, y1 = float(words[i][0]), float(words[i][1]), float(words[i][2]), float(words[i][3])
+                hx = max(x0 - px, 0.0, px - x1)
+                cy = abs(((y0 + y1) * 0.5) - py)
+                return (hx, cy)
+            return min(row_overlap, key=_row_dist)
+
+        def _reg_dist(i):
+            x0, y0, x1, y1 = float(words[i][0]), float(words[i][1]), float(words[i][2]), float(words[i][3])
+            return max(x0 - px, 0.0, px - x1) ** 2 + max(y0 - py, 0.0, py - y1) ** 2
+        return min(candidate_indices, key=_reg_dist)
+
     def _dist(w):
-        x0, y0, x1, y1 = w[:4]
+        x0, y0, x1, y1 = float(w[0]), float(w[1]), float(w[2]), float(w[3])
         return max(x0 - px, 0.0, px - x1) ** 2 + max(y0 - py, 0.0, py - y1) ** 2
 
     return min(range(len(words)), key=lambda i: _dist(words[i]))
