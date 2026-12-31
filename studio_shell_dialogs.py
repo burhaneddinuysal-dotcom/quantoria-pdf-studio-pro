@@ -139,9 +139,69 @@ class CommandPaletteDialog(QDialog):
                 subtitle=tr("İkili ve çok sütunlu PDF sayfalarında metni sütun okuma sırasına göre seçin"),
                 icon_key="text",
                 raw_title="Sütun düzenine göre metin seç",
-                aliases="sutun kolon column iki sutunlu ikili metin secim reading order",
-                extra_terms="smart column text selection",
+                aliases="sutun kolon ikili cok sutunlu metin sec column",
+                extra_terms="smart column selection",
                 callback=lambda: self.owner.toggle_smart_column_selection(),
+            )
+        if hasattr(self.owner, "toggle_focus_mode"):
+            self._add_entry(
+                title=f"[{tr('Hızlı Eylem')}]  {tr('Odak okuma modu')}",
+                subtitle=tr("Üst araç çubuklarını gizleyerek yalnızca belgeye odaklanın (Ctrl+Shift+M)"),
+                icon_key="fit_page",
+                raw_title="Odak okuma modu",
+                aliases="odak okuma modu focus reading zen sade",
+                extra_terms="focus mode",
+                callback=lambda: self.owner.toggle_focus_mode(),
+            )
+        if hasattr(self.owner, "prompt_command_dialog"):
+            self._add_entry(
+                title=f"[{tr('Hızlı Eylem')}]  {tr('Doğal Dil Komut Asistanı…')}",
+                subtitle=tr("%100 Yerel • Buluta veri gönderilmez"),
+                icon_key="sparkles",
+                raw_title="Doğal Dil Komut Asistanı",
+                aliases="dogal dil komut asistan prompt ai yerel ctrl+j",
+                extra_terms="natural language command",
+                callback=lambda: self.owner.prompt_command_dialog(),
+            )
+        if hasattr(self.owner, "toggle_ink_draw_mode"):
+            self._add_entry(
+                title=f"[{tr('Hızlı Eylem')}]  {tr('Serbest çizim kalemi')}",
+                subtitle=tr("Sayfa üzerinde serbest elle çizim yapın (Ctrl+Shift+D)"),
+                icon_key="edit",
+                raw_title="Serbest çizim kalemi",
+                aliases="serbest cizim kalem ink draw freehand",
+                extra_terms="ink annotation",
+                callback=lambda: self.owner.toggle_ink_draw_mode(),
+            )
+        if hasattr(self.owner, "colorize_pdf_dialog"):
+            self._add_entry(
+                title=f"[{tr('Hızlı Eylem')}]  {tr('Renk dönüşümü (Gri / Mürekkep Tasarrufu)…')}",
+                subtitle=tr("Renkleri baskı veya arşiv için dönüştürür; orijinal dosya korunur."),
+                icon_key="clean",
+                raw_title="Renk dönüşümü Gri Mürekkep Tasarrufu",
+                aliases="gri tonlama murekkep tasarruf renk siyah beyaz sepya grayscale ink saver",
+                extra_terms="colorize pdf",
+                callback=lambda: self.owner.colorize_pdf_dialog(),
+            )
+        if hasattr(self.owner, "qr_stamp_dialog"):
+            self._add_entry(
+                title=f"[{tr('Hızlı Eylem')}]  {tr('QR kod / Doğrulama damgası ekle…')}",
+                subtitle=tr("SHA-256 Doğrulama Kodu Üret"),
+                icon_key="stamp",
+                raw_title="QR kod Doğrulama damgası",
+                aliases="qr karekod sha256 dogrulama damga stamp",
+                extra_terms="qr verification stamp",
+                callback=lambda: self.owner.qr_stamp_dialog(),
+            )
+        if hasattr(self.owner, "accessibility_audit_dialog"):
+            self._add_entry(
+                title=f"[{tr('Hızlı Eylem')}]  {tr('Erişilebilirlik denetimi (PDF/UA)…')}",
+                subtitle=tr("Güvenli Kopyada Otomatik İyileştirme"),
+                icon_key="check_badge",
+                raw_title="Erişilebilirlik denetimi PDF/UA",
+                aliases="erisilebilirlik pdf/ua wcag ekran okuyucu accessibility",
+                extra_terms="accessibility audit",
+                callback=lambda: self.owner.accessibility_audit_dialog(),
             )
         if hasattr(self.owner, "quick_translate_selection"):
             self._add_entry(

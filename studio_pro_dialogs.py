@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 import fitz
 
 from ui_languages import tr
-from ui_theme import STYLE
+from ui_theme import STYLE, dialog_stylesheet, is_dark_parent
 
 
 class _BlockPreviewCanvas(QLabel):
@@ -86,7 +86,11 @@ class BlockEditorDialog(QDialog):
         self.chosen_color = (0.0, 0.0, 0.0)
         self.blocks = []
         self.setWindowTitle("Quantoria • Akıllı Blok Metin Düzenleyici")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(1120, 680)
 
         layout = QVBoxLayout(self)
@@ -366,7 +370,11 @@ class VectorAnnotDialog(QDialog):
         self.password = password
         self.stroke_color = (0.85, 0.15, 0.15)
         self.setWindowTitle("Quantoria • Vektör Şekil ve Çizim Aracı")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(840, 680)
 
         layout = QVBoxLayout(self)
@@ -473,7 +481,11 @@ class BookmarkEditorDialog(QDialog):
         self.password = password
         self.auto_requested = False
         self.setWindowTitle("Quantoria • Yer İmleri (İçindekiler) Düzenleyici")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(680, 520)
 
         layout = QVBoxLayout(self)
@@ -545,7 +557,11 @@ class PageEngineeringDialog(QDialog):
         super().__init__(parent)
         self.page_count = page_count
         self.setWindowTitle("Quantoria • Sayfa Mühendisliği")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(520, 400)
 
         layout = QVBoxLayout(self)
@@ -616,7 +632,11 @@ class VisualCompareDialog(QDialog):
         self.result = result
         self._syncing_scroll = False
         self.setWindowTitle("Quantoria • Görsel ve Metin PDF Karşılaştırma")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(1160, 760)
 
         layout = QVBoxLayout(self)
@@ -766,7 +786,11 @@ class BatesHeaderDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Quantoria • Bates Numaralandırma ve Üst/Altbilgi")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(620, 540)
 
         layout = QVBoxLayout(self)
@@ -880,7 +904,11 @@ class PiiRedactDialog(QDialog):
         self.source = source
         self.password = password
         self.setWindowTitle("Quantoria • Akıllı Kişisel Veri (PII) Redaksiyonu")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(500, 390)
 
         layout = QVBoxLayout(self)
@@ -956,7 +984,11 @@ class PreflightPdfADialog(QDialog):
         super().__init__(parent)
         self.export_pdfa_requested = False
         self.setWindowTitle("Quantoria • Preflight Denetimi ve PDF/A")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(620, 440)
 
         layout = QVBoxLayout(self)
@@ -1029,7 +1061,11 @@ class BatchFormDialog(QDialog):
         self.source = source
         self.password = password
         self.setWindowTitle("Quantoria • Gelişmiş Form Verisi ve Toplu Üretim")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(560, 380)
 
         layout = QVBoxLayout(self)
@@ -1162,7 +1198,11 @@ class RibbonCustomizeDialog(QDialog):
         self.catalog = catalog
         self.defaults = list(defaults)
         self.setWindowTitle(f"Quantoria • '{group}' Şeridini Özelleştir")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(720, 480)
 
         layout = QVBoxLayout(self)
@@ -1271,7 +1311,11 @@ class HighlightColorDialog(QDialog):
         super().__init__(parent)
         self.chosen_color = tuple(initial)
         self.setWindowTitle("Vurgu Rengi Seçin")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Vurgulama rengini seçin:"))
 
@@ -1367,7 +1411,11 @@ class AiAssistantDialog(QDialog):
         self._pending_llm_processing: dict = {}
         self.settings = QSettings(QSettings.defaultFormat(), QSettings.Scope.UserScope, "Quantoria", "PDF Studio")
         self.setWindowTitle("Quantoria • AI Belge Asistanı (Yerel / Hibrit)")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(920, 690)
 
         layout = QVBoxLayout(self)
@@ -1885,7 +1933,11 @@ class AreaMeasureDialog(QDialog):
         self.path = path
         self.password = password
         self.setWindowTitle("Quantoria • 2D Alan ve Çevre Ölçümü")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(840, 680)
 
         layout = QVBoxLayout(self)
@@ -1985,7 +2037,11 @@ class AiTraceDialog(QDialog):
         self.password = password
         self.result: dict | None = None
         self.setWindowTitle("Quantoria • Yapay Zeka İzi ve Belge Orijinallik Denetçisi")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(980, 700)
 
         layout = QVBoxLayout(self)
@@ -1994,11 +2050,14 @@ class AiTraceDialog(QDialog):
         header_grp = QGroupBox("Yapay Zeka Üretim İzi Özeti")
         hl = QVBoxLayout(header_grp)
         top_row = QHBoxLayout()
+        self._dark = is_dark_parent(parent)
         self.verdict_lbl = QLabel("Analiz ediliyor…")
-        self.verdict_lbl.setStyleSheet("font-size:16px; font-weight:700; color:#163e78;")
+        _vcol = "#93c5fd" if self._dark else "#163e78"
+        self.verdict_lbl.setStyleSheet(f"font-size:16px; font-weight:700; color:{_vcol};")
         self.verdict_lbl.setWordWrap(True)
         self.conf_lbl = QLabel("")
-        self.conf_lbl.setStyleSheet("font-weight:600; color:#334155;")
+        _ccol = "#cbd5e1" if self._dark else "#334155"
+        self.conf_lbl.setStyleSheet(f"font-weight:600; color:{_ccol};")
         top_row.addWidget(self.verdict_lbl, 1)
         top_row.addWidget(self.conf_lbl)
         hl.addLayout(top_row)
@@ -2142,11 +2201,11 @@ class AiTraceDialog(QDialog):
         self.overall_bar.setValue(score)
         self.verdict_lbl.setText(f"%{score}/100 • {self.result['verdict']}")
         if score >= 68:
-            color = "#b91c1c"
+            color = "#f87171" if getattr(self, "_dark", False) else "#b91c1c"
         elif score >= 38:
-            color = "#b45309"
+            color = "#fbbf24" if getattr(self, "_dark", False) else "#b45309"
         else:
-            color = "#15803d"
+            color = "#4ade80" if getattr(self, "_dark", False) else "#15803d"
         self.verdict_lbl.setStyleSheet(f"font-size:16px; font-weight:700; color:{color};")
         self.conf_lbl.setText(f"Güven Düzeyi: {self.result['confidence']} ({self.result['metrics']['word_count']} kelime)")
 
@@ -2388,7 +2447,11 @@ class FormDetectionPreviewDialog(QDialog):
         self._populating = False
 
         self.setWindowTitle("Quantoria • Otomatik Form Alanı Önizleme")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(1120, 680)
 
         page_count = 1

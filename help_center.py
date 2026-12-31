@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 
 from help_content import get_articles, search_articles
 from ui_languages import install_languages, tr
-from ui_theme import STYLE, command_icon
+from ui_theme import STYLE, dialog_stylesheet, command_icon
 from original_icons import section_icon
 
 
@@ -75,7 +75,9 @@ class HelpCenter(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Quantoria • Yardım merkezi")
-        self.setStyleSheet(STYLE + """
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="""
             QDialog { background: #f3f5fa; }
             QListWidget#helpTopics { border: 1px solid #e0e6f0; border-radius: 8px; }
             QListWidget#helpTopics::item { padding: 10px; margin: 2px 4px; border-radius: 5px; }
@@ -83,7 +85,17 @@ class HelpCenter(QDialog):
                                       border-radius: 8px; padding: 16px; }
             QTableWidget { background: white; gridline-color: #e7edf6; border: 1px solid #e0e6f0; }
             QHeaderView::section { background: #edf2fc; color: #344e79; padding: 9px; border: 0; }
-        """)
+            """,
+            extra_dark="""
+            QDialog { background: #0f172a; }
+            QListWidget#helpTopics { border: 1px solid #293548; border-radius: 8px; background: #162033; }
+            QListWidget#helpTopics::item { padding: 10px; margin: 2px 4px; border-radius: 5px; }
+            QTextBrowser#helpArticle { background: #162033; color: #e2e8f0; border: 1px solid #293548;
+                                      border-radius: 8px; padding: 16px; }
+            QTableWidget { background: #162033; color: #e2e8f0; gridline-color: #293548; border: 1px solid #293548; }
+            QHeaderView::section { background: #1e293b; color: #cbd5e1; padding: 9px; border: 0; }
+            """,
+        ))
         self.resize(1000, 690)
         self.setMinimumSize(720, 480)
         self.current_article = None

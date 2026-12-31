@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Iterable
 
@@ -1083,34 +1085,231 @@ def find_word_at(path: str, page_index: int, x: float, y: float, password: str |
 
 
 _COLUMN_REGION_STRIDE = 100000
+_MCID_BDC_RE = re.compile(r"/MCID\s+(\d+)\s*>>\s*BDC(.*?)EMC", re.S)
+_MCID_CM_DO_RE = re.compile(
+    r"([+-]?\d*\.?\d+)\s+([+-]?\d*\.?\d+)\s+([+-]?\d*\.?\d+)\s+"
+    r"([+-]?\d*\.?\d+)\s+([+-]?\d*\.?\d+)\s+([+-]?\d*\.?\d+)\s+cm\s+/\S+\s+Do"
+)
+_MCID_K_INT_RE = re.compile(r"\b(\d+)\b")
+_TR_LETTER_CLASS = r"A-Za-zÇÖÜçöüİıĞğŞşÂÎÛâîû"
+_TR_UPPER_CLASS = r"A-ZÇÖÜİĞŞÂÎÛ\u2039\u2044"
+_MACTR_NATIVE_RE = re.compile(r"[İıĞğŞş]")
+_MACTR_STRONG_RE = re.compile(
+    rf"(?:(?<=[{_TR_LETTER_CLASS}])[\u2039\u203a]|[\u2039\u203a](?=[{_TR_LETTER_CLASS}])"
+    rf"|(?<=[{_TR_LETTER_CLASS}])[\u2044\u00a4](?=[{_TR_LETTER_CLASS}])"
+    rf"|(?<=[{_TR_UPPER_CLASS}])\ufb01|\ufb01(?=[{_TR_UPPER_CLASS}]))"
+)
+_MACTR_REPAIR_RE = re.compile(
+    rf"((?<=[{_TR_LETTER_CLASS}])[\u2039\u203a]|[\u2039\u203a](?=[{_TR_LETTER_CLASS}])"
+    rf"|(?<=[{_TR_LETTER_CLASS}])\u2044(?=[{_TR_LETTER_CLASS}])"
+    rf"|(?<=[{_TR_LETTER_CLASS}])\u00a4|\u00a4(?=[{_TR_LETTER_CLASS}])"
+    rf"|\ufb01|\ufb02)"
+)
+_MACTR_MAP = {
+    "\u2039": "İ",
+    "\u203a": "ı",
+    "\u2044": "Ğ",
+    "\u00a4": "ğ",
+    "\ufb01": "Ş",
+    "\ufb02": "ş",
+}
+
+
+def normalize_extracted_words(words) -> list[tuple]:
+    """Normalize extracted PDF word tokens to Unicode NFC and repair legacy MacTurkish encodings.
+
+    QuarkXPress / older Type1 WinAnsiEncoding Turkish PDFs map Turkish dotted/dotless I,
+    G-breve, and S-cedilla into glyph slots ``‹ › ⁄ ¤ ﬁ ﬂ``. Repair is gated on a
+    page-level fingerprint so normal English, French, and fraction (``1⁄2``) text is
+    never altered.
+    """
+    if not words:
+        return []
+    nfc_words = []
+    for w in words:
+        tup = tuple(w)
+        if len(tup) >= 5 and isinstance(tup[4], str):
+            norm_tok = unicodedata.normalize("NFC", tup[4])
+            if norm_tok != tup[4]:
+                tup = tup[:4] + (norm_tok,) + tup[5:]
+        nfc_words.append(tup)
+
+    strong_hits = 0
+    native_tr = 0
+    for w in nfc_words:
+        tok = w[4]
+        if not tok:
+            continue
+        strong_hits += len(_MACTR_STRONG_RE.findall(tok))
+        native_tr += len(_MACTR_NATIVE_RE.findall(tok))
+
+    if not ((strong_hits >= 2 and native_tr == 0) or strong_hits >= 4):
+        return nfc_words
+
+    repaired = []
+    for w in nfc_words:
+        tok = w[4]
+        new_tok = _MACTR_REPAIR_RE.sub(lambda m: _MACTR_MAP.get(m.group(1), m.group(1)), tok)
+        if new_tok != tok:
+            w = w[:4] + (new_tok,) + w[5:]
+        repaired.append(w)
+    return repaired
+
+
+def _bbox_overlap_ratio(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    ix0 = max(a[0], b[0])
+    iy0 = max(a[1], b[1])
+    ix1 = min(a[2], b[2])
+    iy1 = min(a[3], b[3])
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    area_a = max(1e-6, (a[2] - a[0]) * (a[3] - a[1]))
+    return ((ix1 - ix0) * (iy1 - iy0)) / area_a
+
+
+def _extract_mcid_actualtext_words(doc, page, no_at_words: list[tuple]) -> list[tuple] | None:
+    """Pair MCID-tagged word-images with StructTree ``/ActualText`` entries.
+
+    Word-exported PDFs sometimes rasterize words into individual ``/Image Do``
+    objects wrapped in ``/MCID N BDC ... EMC`` with ``/ActualText`` stored on
+    ``/StructElem``. Both PDFium/Chrome and PyMuPDF default word extraction
+    misplace or drop those boxes. Pairing CTM rectangles directly with MCID
+    strings recovers every word with exact visual bounding boxes.
+    """
+    import fitz
+
+    try:
+        stream_bytes = page.read_contents()
+    except Exception:
+        return None
+    if not stream_bytes or b"/MCID" not in stream_bytes or b" Do" not in stream_bytes:
+        return None
+
+    stream = stream_bytes.decode("latin1", errors="replace")
+    mb_h = float(page.mediabox.height)
+    cb_x0 = float(page.cropbox.x0)
+    cb_y0 = float(page.cropbox.y0)
+    rot = int(page.rotation or 0) % 360
+    rot_mat = page.rotation_matrix if rot else None
+
+    mcid_rects: dict[int, tuple[float, float, float, float]] = {}
+    for m in _MCID_BDC_RE.finditer(stream):
+        cm = _MCID_CM_DO_RE.search(m.group(2))
+        if not cm:
+            continue
+        mcid = int(m.group(1))
+        a, b, c, d, e, f = map(float, cm.groups())
+        xs = (e, e + a, e + c, e + a + c)
+        ys = (f, f + b, f + d, f + b + d)
+        x0 = min(xs) - cb_x0
+        x1 = max(xs) - cb_x0
+        y0 = (mb_h - max(ys)) - cb_y0
+        y1 = (mb_h - min(ys)) - cb_y0
+        rect = fitz.Rect(x0, y0, x1, y1)
+        if rot_mat is not None:
+            rect = rect * rot_mat
+        rect.normalize()
+        if rect.width > 0.2 and rect.height > 0.2:
+            mcid_rects[mcid] = (float(rect.x0), float(rect.y0), float(rect.x1), float(rect.y1))
+
+    if not mcid_rects:
+        return None
+
+    pg_ref = f"/Pg {page.xref} 0 R"
+    mcid_text: dict[int, str] = {}
+    for xref in range(1, doc.xref_length()):
+        try:
+            obj = doc.xref_object(xref, compressed=True)
+        except Exception:
+            continue
+        if pg_ref not in obj or "/ActualText" not in obj:
+            continue
+        val_type, val_str = doc.xref_get_key(xref, "ActualText")
+        if val_type != "string" or not val_str or not val_str.strip():
+            continue
+        k_type, k_str = doc.xref_get_key(xref, "K")
+        if k_type not in {"int", "array"} or not k_str:
+            continue
+        # Only take direct integer MCIDs (skip indirect object refs like "123 0 R").
+        k_clean = re.sub(r"\d+\s+0\s+R", "", k_str)
+        for num in _MCID_K_INT_RE.findall(k_clean):
+            mcid_text[int(num)] = val_str
+
+    paired_mcids = sorted(set(mcid_rects) & set(mcid_text))
+    if not paired_mcids:
+        return None
+
+    base_boxes = [(float(w[0]), float(w[1]), float(w[2]), float(w[3])) for w in no_at_words]
+    merged: list[tuple] = [tuple(w) for w in no_at_words]
+    added = 0
+    for mcid in paired_mcids:
+        rx0, ry0, rx1, ry1 = mcid_rects[mcid]
+        tokens = mcid_text[mcid].split()
+        if not tokens:
+            continue
+        if any(_bbox_overlap_ratio((rx0, ry0, rx1, ry1), bb) >= 0.7 for bb in base_boxes):
+            continue
+        if len(tokens) == 1:
+            merged.append((rx0, ry0, rx1, ry1, tokens[0], 9000, 0, mcid))
+            added += 1
+        else:
+            total_chars = max(1, sum(len(t) for t in tokens))
+            cursor = rx0
+            width = rx1 - rx0
+            for t_idx, tok in enumerate(tokens):
+                seg_w = width * (len(tok) / total_chars)
+                nx1 = rx1 if t_idx == len(tokens) - 1 else min(rx1, cursor + seg_w)
+                merged.append((cursor, ry0, nx1, ry1, tok, 9000, 0, mcid * 100 + t_idx))
+                cursor = nx1
+                added += 1
+
+    return merged if added > 0 else None
 
 
 def _group_visual_rows(word_list) -> list[list[tuple]]:
-    """Group words into visual horizontal rows (top-to-bottom, left-to-right)."""
+    """Group words into visual horizontal rows without chaining across 2-line outlier boxes."""
     if not word_list:
         return []
     ordered = sorted(
         word_list,
         key=lambda w: ((float(w[1]) + float(w[3])) * 0.5, float(w[0])),
     )
-    rows: list[tuple[float, float, list[tuple]]] = []
+    # Each entry: [anchor_y0, anchor_y1, rwords]
+    rows: list[list] = []
     for w in ordered:
         wy0, wy1 = float(w[1]), float(w[3])
         wh = max(1.0, wy1 - wy0)
-        placed = False
+        wyc = (wy0 + wy1) * 0.5
+        best_idx = -1
+        best_dist = float("inf")
         for i in range(len(rows) - 1, -1, -1):
-            ry0, ry1, rwords = rows[i]
-            rh = max(1.0, ry1 - ry0)
-            overlap = min(ry1, wy1) - max(ry0, wy0)
-            if overlap >= 0.45 * min(rh, wh):
-                rwords.append(w)
-                rows[i] = (min(ry0, wy0), max(ry1, wy1), rwords)
-                placed = True
+            ay0, ay1, _rwords = rows[i]
+            ah = max(1.0, ay1 - ay0)
+            ayc = (ay0 + ay1) * 0.5
+            overlap = min(ay1, wy1) - max(ay0, wy0)
+            if (
+                overlap >= 0.45 * min(ah, wh)
+                and abs(wyc - ayc) <= max(ah, wh) * 0.55
+                and max(ah, wh) <= min(ah, wh) * 2.2
+            ):
+                dist = abs(wyc - ayc)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_idx = i
+            if ay1 < wy0 - max(ah, wh):
                 break
-            if ry1 < wy0 - wh:
-                break
-        if not placed:
-            rows.append((wy0, wy1, [w]))
+        if best_idx >= 0:
+            ay0, ay1, rwords = rows[best_idx]
+            ah = max(1.0, ay1 - ay0)
+            rwords.append(w)
+            # Only update row anchor gently for normal-height words so a single
+            # oversized box can never expand the row to swallow adjacent lines.
+            if wh <= ah * 1.4 and ah <= wh * 1.4:
+                n = len(rwords)
+                rows[best_idx][0] = (ay0 * (n - 1) + wy0) / n
+                rows[best_idx][1] = (ay1 * (n - 1) + wy1) / n
+        else:
+            rows.append([wy0, wy1, [w]])
     rows.sort(key=lambda r: (r[0], r[1]))
     return [sorted(rwords, key=lambda w: (float(w[0]), float(w[1]))) for _, _, rwords in rows]
 
@@ -1136,12 +1335,13 @@ def _split_valid_direct_gutters(word_list, median_h: float) -> list[list[tuple]]
     if len(merged) < 2:
         return None
     min_gutter = max(10.0, median_h * 0.95)
+    tight_gutter = max(7.5, median_h * 0.62)
     two_row_gutter = max(16.0, median_h * 1.4)
 
     cuts: list[float] = []
     for (_, prev_x1), (next_x0, _) in zip(merged, merged[1:]):
         gw = next_x0 - prev_x1
-        if gw < min_gutter:
+        if gw < tight_gutter:
             continue
         mid = (prev_x1 + next_x0) * 0.5
         left_w = [w for w in word_list if (float(w[0]) + float(w[2])) * 0.5 < mid]
@@ -1152,13 +1352,16 @@ def _split_valid_direct_gutters(word_list, median_h: float) -> list[list[tuple]]
         rows_r = len(_group_visual_rows(right_w))
         if rows_l < 2 or rows_r < 2:
             continue
+        min_r = min(rows_l, rows_r)
+        if min_r < 6 and gw < min_gutter:
+            continue
         min_yl = min(float(w[1]) for w in left_w)
         max_yl = max(float(w[3]) for w in left_w)
         min_yr = min(float(w[1]) for w in right_w)
         max_yr = max(float(w[3]) for w in right_w)
         if min(max_yl, max_yr) - max(min_yl, min_yr) < median_h * 0.5:
             continue
-        if min(rows_l, rows_r) == 2 and gw < two_row_gutter:
+        if min_r == 2 and gw < two_row_gutter:
             continue
         cuts.append(mid)
 
@@ -1177,16 +1380,19 @@ def _split_valid_direct_gutters(word_list, median_h: float) -> list[list[tuple]]
     return buckets if len(buckets) >= 2 else None
 
 
-def _find_band_gutter_candidates(rows: list[list[tuple]], min_gutter: float) -> list[tuple[float, float, int]]:
+def _find_band_gutter_candidates(
+    rows: list[list[tuple]], min_gutter: float, tight_gutter: float | None = None
+) -> list[tuple[float, float, int]]:
     """Find candidate vertical gutter intervals (g0, g1, clean_both_sides_rows)."""
     if len(rows) < 4:
         return []
+    eff_min = tight_gutter if tight_gutter is not None else min_gutter
     all_x0 = min(float(w[0]) for r in rows for w in r)
     all_x1 = max(float(w[2]) for r in rows for w in r)
     start_bin = int(all_x0)
     end_bin = int(all_x1) + 1
     width = end_bin - start_bin
-    if width < int(min_gutter) + 2 or width > 5000:
+    if width < int(eff_min) + 2 or width > 5000:
         return []
 
     left_counts = [0] * width
@@ -1230,7 +1436,7 @@ def _find_band_gutter_candidates(rows: list[list[tuple]], min_gutter: float) -> 
                 best_c = both_clean[j]
             j += 1
         gw = float(j - b)
-        if gw >= min_gutter:
+        if gw >= min_gutter or (gw >= eff_min and best_c >= 6):
             candidates.append((float(start_bin + b), float(start_bin + j), best_c))
         b = j
 
@@ -1265,12 +1471,14 @@ def _split_horizontal_bands(word_list, median_h: float) -> list[list[tuple]] | N
     if len(rows) < 4:
         return None
     min_gutter = max(10.0, median_h * 0.95)
+    tight_gutter = max(7.5, median_h * 0.62)
     strict_two_row_gutter = max(24.0, median_h * 2.0)
 
-    candidates = _find_band_gutter_candidates(rows, min_gutter)
+    candidates = _find_band_gutter_candidates(rows, min_gutter, tight_gutter)
     for g0, g1, _score in candidates:
         mid = (g0 + g1) * 0.5
-        tags = [_row_is_columnar(r, g0, g1, min_gutter) for r in rows]
+        row_gutter = min(min_gutter, max(tight_gutter, (g1 - g0) * 0.85))
+        tags = [_row_is_columnar(r, g0, g1, row_gutter) for r in rows]
         bands: list[tuple[bool, list[list[tuple]]]] = []
         for is_col, r in zip(tags, rows):
             if bands and bands[-1][0] == is_col:
@@ -1301,8 +1509,11 @@ def _split_horizontal_bands(word_list, median_h: float) -> list[list[tuple]] | N
             gap_l = max(float(w[2]) for w in left_w)
             gap_r = min(float(w[0]) for w in right_w)
             actual_gw = gap_r - gap_l
-            if (min(rows_l, rows_r) >= 3 and actual_gw >= min_gutter) or (
-                min(rows_l, rows_r) >= 2 and actual_gw >= strict_two_row_gutter
+            min_r = min(rows_l, rows_r)
+            if (
+                (min_r >= 6 and actual_gw >= tight_gutter)
+                or (min_r >= 3 and actual_gw >= min_gutter)
+                or (min_r >= 2 and actual_gw >= strict_two_row_gutter)
             ):
                 valid_columnar = True
                 break
@@ -1396,6 +1607,17 @@ def words_on_page(path: str, page_index: int, password: str | None = None, *, sm
             raise ValueError('Geçersiz sayfa.')
         page = document[page_index]
         raw = [tuple(word) for word in page.get_text('words', sort=True)]
+        # Recover exact bboxes on tagged image-word PDFs where PyMuPDF /ActualText
+        # emits dropped words or oversized multi-line synthetic boxes (or misses them).
+        if page.get_images(full=False):
+            cat_at = document.xref_get_key(document.pdf_catalog(), "StructTreeRoot")
+            if cat_at and cat_at[0] != "null":
+                no_at_flags = fitz.TEXTFLAGS_WORDS | getattr(fitz, 'TEXT_IGNORE_ACTUALTEXT', 2048)
+                no_at = [tuple(word) for word in page.get_text('words', flags=no_at_flags, sort=True)]
+                recovered = _extract_mcid_actualtext_words(document, page, no_at)
+                if recovered is not None:
+                    raw = sorted(recovered, key=lambda w: (float(w[1]), float(w[0])))
+        raw = normalize_extracted_words(raw)
         if smart_columns:
             return order_words_reading_flow(raw, page_width=float(page.rect.width))
         return raw
@@ -1427,10 +1649,18 @@ def nearest_word_index(words, point: tuple[float, float]) -> int | None:
         return None
     px, py = float(point[0]), float(point[1])
 
-    # 1. Exact hit check
-    for i, w in enumerate(words):
-        if float(w[0]) <= px <= float(w[2]) and float(w[1]) <= py <= float(w[3]):
-            return i
+    # 1. Exact hit check (prefer smallest-area box, then closest center)
+    exact_hits = [
+        i for i, w in enumerate(words)
+        if float(w[0]) <= px <= float(w[2]) and float(w[1]) <= py <= float(w[3])
+    ]
+    if exact_hits:
+        def _hit_key(i):
+            x0, y0, x1, y1 = float(words[i][0]), float(words[i][1]), float(words[i][2]), float(words[i][3])
+            area = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+            cdist = (((x0 + x1) * 0.5) - px) ** 2 + (((y0 + y1) * 0.5) - py) ** 2
+            return (area, cdist)
+        return min(exact_hits, key=_hit_key)
 
     # 2. Region-aware column clamping when multiple regions exist
     regions: dict[int, list[int]] = {}

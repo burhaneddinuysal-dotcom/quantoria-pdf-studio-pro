@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
 from ocr_tools import apply_manual_ocr_correction, installed_languages, ocr_steps, OcrResult
 from pdf_core import parse_pages
 from ui_languages import tr
-from ui_theme import STYLE
+from ui_theme import STYLE, dialog_stylesheet
 
 
 class OcrDialog(QDialog):
@@ -20,7 +20,7 @@ class OcrDialog(QDialog):
         self.output = None
         self.overwrite = False
         self.setWindowTitle("Quantoria • Tarama ve OCR")
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(dialog_stylesheet(parent))
         self.resize(680, 440)
         layout = QVBoxLayout(self)
         note = QLabel("Türkçe/İngilizce OCR yerel çalışır. Metin katmanı olmayan sayfalara aranabilir metin ekler; kaynak PDF korunur. Mevcut metinli sayfalar atlanır. Sonucu kontrol edin; OCR hata yapabilir.")

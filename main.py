@@ -27,7 +27,7 @@ from selection_gestures import select_word_at, select_line_at, select_paragraph_
 from undo_history import PdfUndoHistory
 from page_tools import add_blank_pages, insert_pdf_pages, duplicate_pages, move_pages
 from pro_tools import (
-    annotate_selection, annotate_selection_pages, clean_metadata,
+    annotate_selection, annotate_selection_pages, apply_colored_highlights, apply_ink_drawings, clean_metadata,
     compute_safe_redaction_rects, optimize_pdf, place_image, redact_area, redact_areas,
     verify_redaction_output,
 )
@@ -51,8 +51,13 @@ from ui_languages import LANGUAGES, LANGUAGE_CHOICES, install_languages, source_
 def _ui_font():
     base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
     font_id = QFontDatabase.addApplicationFont(str(base / 'assets' / 'DejaVuSans.ttf'))
-    families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
-    return QFont(families[0] if families else 'Segoe UI', 10)
+    bundled = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+    if os.name == 'nt':
+        installed = set(QFontDatabase.families())
+        for preferred in ('Segoe UI Variable Text', 'Segoe UI'):
+            if preferred in installed:
+                return QFont(preferred, 10)
+    return QFont(bundled[0] if bundled else 'Segoe UI', 10)
 
 
 
@@ -86,6 +91,8 @@ class MainWindow(QMainWindow):
         from toast_notifications import ToastManager
         self.toasts = ToastManager(self)
         self._fullscreen_state = None
+        self.focus_mode = False
+        self._focus_prev_bars = None
         self.presentation_timer = QTimer(self)
         self.presentation_timer.timeout.connect(self._presentation_next)
         self._session_checkpoint_timer = QTimer(self)
@@ -870,6 +877,39 @@ class MainWindow(QMainWindow):
         if self.tabs.indexOf(tab) >= 0:
             tab.sidebar.setVisible(sidebar)
 
+    def toggle_focus_mode(self, checked=None):
+        """Hide top quick/ribbon toolbars for distraction-free reading while keeping nav/search."""
+        if checked is None:
+            checked = not self.focus_mode
+        checked = bool(checked)
+        if checked == self.focus_mode:
+            return
+        self.focus_mode = checked
+        quick = getattr(self, 'quick_toolbar', None)
+        ribbon = getattr(self, 'ribbon', None)
+        if checked:
+            self._focus_prev_bars = (
+                bool(quick.isVisible()) if quick is not None else True,
+                bool(ribbon.isVisible()) if ribbon is not None else True,
+            )
+            if quick is not None:
+                quick.hide()
+            if ribbon is not None:
+                ribbon.hide()
+            self.statusBar().showMessage(tr('Odak okuma modu etkin (Ctrl+Shift+M ile çık)'), 4000)
+        else:
+            q_vis, r_vis = self._focus_prev_bars or (True, True)
+            self._focus_prev_bars = None
+            if quick is not None:
+                quick.setVisible(q_vis)
+            if ribbon is not None:
+                ribbon.setVisible(r_vis)
+            self.statusBar().showMessage(tr('Odak okuma modu kapatıldı'), 3000)
+        if hasattr(self, 'focus_mode_action'):
+            self.focus_mode_action.blockSignals(True)
+            self.focus_mode_action.setChecked(self.focus_mode)
+            self.focus_mode_action.blockSignals(False)
+
     def _presentation_next(self):
         tab = self.current()
         if not self.isFullScreen() or tab is None:
@@ -951,6 +991,7 @@ class MainWindow(QMainWindow):
             return sp
 
         quick = QToolBar('Hızlı erişim', self)
+        self.quick_toolbar = quick
         quick.setObjectName('quickBar')
         quick.setMovable(False)
         quick.setIconSize(QSize(16, 16))
@@ -1067,6 +1108,7 @@ class MainWindow(QMainWindow):
         self.addToolBarBreak()
 
         nav = QToolBar('Gezinme ve arama', self)
+        self.nav_toolbar = nav
         nav.setObjectName('navigationBar')
         nav.setMovable(False)
         nav.setIconSize(QSize(15, 15))
@@ -1141,9 +1183,18 @@ class MainWindow(QMainWindow):
         self.sidebar_action.setToolTip('Sayfa, yer imi, yorum ve ek panelini aç/kapat (F4)')
         self.sidebar_action.triggered.connect(self.toggle_sidebar)
         self.addAction(self.sidebar_action)
+        self.focus_mode_action = QAction(command_icon('fit_page'), 'Odak okuma modu', self)
+        self.focus_mode_action.setProperty('_icon_key', 'fit_page')
+        self.focus_mode_action.setCheckable(True)
+        self.focus_mode_action.setChecked(False)
+        self.focus_mode_action.setShortcut(QKeySequence('Ctrl+Shift+M'))
+        self.focus_mode_action.setToolTip('Üst araç çubuklarını gizleyerek yalnızca belgeye odaklanın (Ctrl+Shift+M)')
+        self.focus_mode_action.toggled.connect(self.toggle_focus_mode)
+        self.addAction(self.focus_mode_action)
         view_lay.addWidget(self._capsule_btn(self.hand_action, icon_only=False))
         view_lay.addWidget(self._capsule_btn(self.facing_action, icon_only=False))
         view_lay.addWidget(self._capsule_btn(self.sidebar_action, icon_only=False))
+        view_lay.addWidget(self._capsule_btn(self.focus_mode_action, icon_only=True))
         nav.addWidget(view_cap)
 
         nav.addWidget(_expanding_spacer())
@@ -2160,6 +2211,10 @@ class MainWindow(QMainWindow):
         self.preference_store.settings.setValue('ui/dark_mode', self.dark_mode)
         self.preference_store.settings.sync()
         self.setStyleSheet(DARK_STYLE if self.dark_mode else STYLE)
+        for i in range(1, self.tabs.count()):
+            w = self.tabs.widget(i)
+            if isinstance(w, DocumentTab) and hasattr(w, 'set_dark_mode'):
+                w.set_dark_mode(self.dark_mode)
         if hasattr(self, 'dark_theme_action'):
             self.dark_theme_action.blockSignals(True)
             self.dark_theme_action.setChecked(self.dark_mode)
@@ -2469,13 +2524,54 @@ class MainWindow(QMainWindow):
         pages.addSeparator()
         add(pages, 'Sayfa numarası ekle…', self.number_document)
         add(pages, 'Sayfa mühendisliği (Kırp / Boyutlandır / N-Up / Kitapçık)…', self.page_engineering_dialog)
+        add(pages, 'Renk dönüşümü (Gri / Mürekkep Tasarrufu)…', self.colorize_pdf_dialog, icon_key='clean')
         pages.addSeparator()
         add(pages, 'Seçilen sayfaları dışa aktar…', self.export_selected_pages)
         add(pages, 'PDF böl…', self.split_document)
         pages.addSeparator()
         add(pages, 'Sayfaları sil…', self.delete_selected)
 
-        forms = bar.addMenu('Formlar ve imzalar')
+        insert_menu = bar.addMenu('Ekle')
+        self.direct_textbox_action = QAction(command_icon('text_block'), 'Sayfaya tıkla-yaz', self)
+        self.direct_textbox_action.setProperty('_icon_key', 'text_block')
+        self.direct_textbox_action.setCheckable(True)
+        self.direct_textbox_action.setToolTip('Sayfaya tıklayarak doğrudan metin kutusu ekleyin')
+        self.direct_textbox_action.toggled.connect(self.toggle_direct_textbox_mode)
+        self.addAction(self.direct_textbox_action)
+        insert_menu.addAction(self.direct_textbox_action)
+        add(insert_menu, 'Metin kutusu ekle…', self.insert_text_box)
+        add(insert_menu, 'Yapışkan not ekle…', self.insert_note)
+        add(insert_menu, 'Görsel ekle…', self.insert_image)
+        add(insert_menu, 'Damga ekle…', lambda: self.place_pdf_tool('stamp'), icon_key='stamp')
+        add(insert_menu, 'QR kod / Doğrulama damgası ekle…', self.qr_stamp_dialog, icon_key='stamp')
+        self.ink_draw_action = QAction(command_icon('edit'), 'Serbest çizim kalemi', self)
+        self.ink_draw_action.setProperty('_icon_key', 'edit')
+        self.ink_draw_action.setCheckable(True)
+        self.ink_draw_action.setShortcut(QKeySequence('Ctrl+Shift+D'))
+        self.ink_draw_action.setToolTip('Sayfa üzerinde serbest elle çizim yapın (Ctrl+Shift+D)')
+        self.ink_draw_action.toggled.connect(self.toggle_ink_draw_mode)
+        self.addAction(self.ink_draw_action)
+        insert_menu.addAction(self.ink_draw_action)
+        add(insert_menu, 'Vektör şekil ve çizim ekle…', self.add_vector_shape)
+        add(insert_menu, 'Filigran ekle…', self.watermark_document)
+        insert_menu.addSeparator()
+        self.highlighter_mode_action = QAction(command_icon('highlight'), 'Vurgulayıcı modu', self)
+        self.highlighter_mode_action.setProperty('_icon_key', 'highlight')
+        self.highlighter_mode_action.setCheckable(True)
+        self.highlighter_mode_action.setShortcut(QKeySequence('Ctrl+Shift+H'))
+        self.highlighter_mode_action.setToolTip('Metni sürükleyerek art arda vurgulayın')
+        self.highlighter_mode_action.toggled.connect(self.toggle_highlighter_mode)
+        self.addAction(self.highlighter_mode_action)
+        insert_menu.addAction(self.highlighter_mode_action)
+        add(insert_menu, 'Seçimi vurgula', self.highlight_selection)
+        add(insert_menu, 'Seçimin altını çiz', self.underline_selection)
+        add(insert_menu, 'Seçimin üstünü çiz', self.strikeout_selection)
+        insert_menu.addSeparator()
+        add(insert_menu, '2D mesafe ölç…', lambda: self.place_pdf_tool('measure'), icon_key='ruler')
+        add(insert_menu, '2D alan ve çevre ölç…', self.area_measure_dialog)
+        insert_menu.addSeparator()
+        forms = insert_menu.addMenu(command_icon('form'), 'Formlar ve imzalar')
+        forms.menuAction().setProperty('_icon_key', 'form')
         add(forms, 'Form Tasarla…', lambda: self.place_pdf_tool('form'), icon_key='form')
         add(forms, 'Otomatik form alanı algıla…', self.auto_detect_forms_dialog, icon_key='sparkles')
         add(forms, 'Form doldur…', self.fill_pdf_form, icon_key='edit')
@@ -2483,26 +2579,13 @@ class MainWindow(QMainWindow):
         add(forms, 'Görsel imza ekle…', lambda: self.place_pdf_tool('signature'), icon_key='signature')
         forms.addSeparator()
         add(forms, 'Sertifikalar ve dijital imza…', self.show_certificates)
-        annotations = bar.addMenu('Açıklamalar')
-        add(annotations, 'Damga ekle…', lambda: self.place_pdf_tool('stamp'), icon_key='stamp')
-        add(annotations, 'Vektör şekil ve çizim ekle…', self.add_vector_shape)
-        add(annotations, '2D mesafe ölç…', lambda: self.place_pdf_tool('measure'), icon_key='ruler')
-        add(annotations, '2D alan ve çevre ölç…', self.area_measure_dialog)
-        add(annotations, 'Yapışkan not ekle…', self.insert_note)
-        add(annotations, 'Metin kutusu ekle…', self.insert_text_box)
-        add(annotations, 'Görsel ekle…', self.insert_image)
-        annotations.addSeparator()
-        add(annotations, 'Seçimi vurgula', self.highlight_selection)
-        add(annotations, 'Seçimin altını çiz', self.underline_selection)
-        add(annotations, 'Seçimin üstünü çiz', self.strikeout_selection)
-        annotations.addSeparator()
-        add(annotations, 'Filigran ekle…', self.watermark_document)
 
         review = bar.addMenu('İncele')
         add(review, 'PDF içinde ara', self.focus_search_box, 'Ctrl+F', icon_key='search')
         add(review, 'Klasörde toplu ara…', self.batch_search)
         review.addSeparator()
         add(review, 'Belge Otopsisi', self.audit_active)
+        add(review, 'Erişilebilirlik denetimi (PDF/UA)…', self.accessibility_audit_dialog, icon_key='check_badge')
         add(review, 'AI Belge Asistanı…', self.ai_assistant_dialog)
         add(review, 'Yapay Zeka İzi Kontrolü…', self.ai_trace_dialog)
         add(review, 'Yapay Zeka İzlerini Sarıya Boya', self.highlight_ai_traces)
@@ -2541,6 +2624,7 @@ class MainWindow(QMainWindow):
 
         tools = bar.addMenu('Araçlar')
         tools.addAction(self.palette_shortcut_act)
+        add(tools, 'Doğal Dil Komut Asistanı…', self.prompt_command_dialog, 'Ctrl+J', icon_key='sparkles')
         add(tools, 'Niş İş Akışları (Playbook)…', self.open_playbook_dialog)
         tools.addSeparator()
         add(tools, 'Tüm araçlar…', self.show_tool_center, 'Ctrl+Shift+T')
@@ -2557,6 +2641,7 @@ class MainWindow(QMainWindow):
         add(view, 'Genişliğe sığdır', self.fit_width, icon_key='fit')
         add(view, 'Sayfaya sığdır', self.fit_page)
         view.addAction(self.sidebar_action)
+        view.addAction(self.focus_mode_action)
         self.dark_theme_action = QAction(command_icon('moon'), 'Karanlık arayüz teması', self)
         self.dark_theme_action.setProperty('_icon_key', 'moon')
         self.dark_theme_action.setCheckable(True)
@@ -2739,6 +2824,9 @@ class MainWindow(QMainWindow):
         if action == 'delete': return self.remove_selection()
         if action == 'paste': return self.paste_clipboard_at(tab,page,x,y)
         if action == 'add_text_box_here': return self.insert_text_box()
+        if action == 'direct_text_box_here':
+            tab.open_inline_textbox(page, x, y)
+            return
         if action == 'add_note_here': return self.insert_note()
         if action == 'rotate_page_cw': return self._handle_thumb_action(tab, 'rotate_right', page, [page])
         if action == 'select_all_page': return self.select_all_page()
@@ -3307,6 +3395,360 @@ class MainWindow(QMainWindow):
             return
         self._last_highlight_color = dlg.chosen_color
         self._annotation('highlight', 'Metin vurgulama', color=dlg.chosen_color)
+
+    def toggle_highlighter_mode(self, checked=None):
+        tab = self.current()
+        if checked is None:
+            checked = not bool(getattr(tab, 'highlighter_mode', False)) if tab else False
+        checked = bool(checked)
+        if hasattr(self, 'highlighter_mode_action'):
+            self.highlighter_mode_action.blockSignals(True)
+            self.highlighter_mode_action.setChecked(checked)
+            self.highlighter_mode_action.blockSignals(False)
+        if tab is not None and hasattr(tab, 'set_highlighter_mode'):
+            tab.set_highlighter_mode(checked)
+        if checked:
+            self.statusBar().showMessage(tr('Metni sürükleyerek art arda vurgulayın'), 4000)
+
+    @requires_pro
+    def apply_staged_highlights(self):
+        tab = self.require()
+        if not tab or not hasattr(tab, 'pending_highlight_count') or tab.pending_highlight_count() <= 0:
+            return
+        page_items_map = tab.pending_highlights_map()
+        output = self._prepare_safe_save('Vurgulama kaydetme', '_vurgulu')
+        if not output:
+            return
+        before_count = tab.pending_highlight_count()
+        self._run_op(
+            'Vurgulama kaydetme',
+            apply_colored_highlights,
+            tab.path,
+            output,
+            page_items_map,
+            password=tab.password,
+            author=self.preferences.comment_author,
+        )
+        if tab.pending_highlight_count() == before_count:
+            tab.clear_staged_highlights()
+            self.statusBar().showMessage(tr('Vurgular kaydedildi'), 4000)
+
+    def toggle_ink_draw_mode(self, checked=None):
+        tab = self.current()
+        if checked is None:
+            checked = not bool(getattr(tab, 'ink_draw_mode', False)) if tab else False
+        checked = bool(checked)
+        if hasattr(self, 'ink_draw_action'):
+            self.ink_draw_action.blockSignals(True)
+            self.ink_draw_action.setChecked(checked)
+            self.ink_draw_action.blockSignals(False)
+        if tab is not None and hasattr(tab, 'set_ink_draw_mode'):
+            tab.set_ink_draw_mode(checked)
+        if checked:
+            self.statusBar().showMessage(tr('Sayfa üzerinde sürükleyerek çizin'), 4000)
+
+    @requires_pro
+    def apply_staged_ink(self):
+        tab = self.require()
+        if not tab or not hasattr(tab, 'pending_ink_count') or tab.pending_ink_count() <= 0:
+            return
+        strokes_map = tab.pending_ink_map()
+        output = self._prepare_safe_save('Çizim kaydetme', '_cizim')
+        if not output:
+            return
+        before_cnt = tab.pending_ink_count()
+        self._run_op(
+            'Çizim kaydetme',
+            apply_ink_drawings,
+            tab.path,
+            output,
+            strokes_map,
+            password=tab.password,
+            author=self.preferences.comment_author,
+        )
+        if tab.pending_ink_count() == before_cnt:
+            tab.clear_staged_ink()
+            self.statusBar().showMessage(tr('Çizimler kaydedildi'), 4000)
+
+    @requires_pro
+    def colorize_pdf_dialog(self, preset_mode: str | None = None, preset_pages: list[int] | None = None):
+        tab = self.require()
+        if not tab:
+            return
+        from pdf_color_and_qr import colorize_pdf
+        from studio_beyond_dialogs import ColorizePdfDialog
+        dlg = ColorizePdfDialog(len(tab.pdf), tab.index, parent=self)
+        if preset_mode:
+            idx = dlg.mode_combo.findData(preset_mode)
+            if idx >= 0:
+                dlg.mode_combo.setCurrentIndex(idx)
+        if preset_pages is not None:
+            dlg.scope_combo.setCurrentIndex(2)
+            dlg.range_edit.setText(",".join(str(p + 1) for p in preset_pages))
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            opts = dlg.options()
+        except Exception as exc:
+            QMessageBox.warning(self, tr('Renk dönüşümü'), str(exc))
+            return
+        finally:
+            dlg.deleteLater()
+        suffix = f"_{opts['mode']}"
+        output = self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem + suffix + '.pdf')))
+        if output:
+            self._run_op(
+                'Renk dönüşümü',
+                colorize_pdf,
+                tab.path,
+                output,
+                opts['mode'],
+                pages=opts['pages'],
+                dpi=opts['dpi'],
+                preserve_text=opts['preserve_text'],
+                password=tab.password,
+            )
+
+    @requires_pro
+    def qr_stamp_dialog(self, preset_page: int | None = None, preset_payload: str | None = None):
+        tab = self.require()
+        if not tab:
+            return
+        from pdf_color_and_qr import add_qr_stamp
+        from studio_beyond_dialogs import QrStampDialog
+        page_idx = tab.index if preset_page is None else int(preset_page)
+        dlg = QrStampDialog(tab.path, len(tab.pdf), page_idx, parent=self)
+        if preset_payload:
+            dlg.payload_edit.setText(preset_payload)
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            opts = dlg.options()
+        finally:
+            dlg.deleteLater()
+        output = self._prepare_safe_save('QR kod damgası', '_qr')
+        if output:
+            self._run_op(
+                'QR kod damgası',
+                add_qr_stamp,
+                tab.path,
+                output,
+                opts['page_index'],
+                opts['payload'],
+                corner=opts['corner'],
+                size_pt=opts['size_pt'],
+                caption=opts['caption'],
+                password=tab.password,
+            )
+
+    @requires_pro
+    def accessibility_audit_dialog(self):
+        tab = self.require()
+        if not tab:
+            return
+        from accessibility_auditor import remediate_pdf_accessibility
+        from studio_beyond_dialogs import AccessibilityDialog
+        dlg = AccessibilityDialog(tab.path, tab.password, parent=self)
+        dlg.page_requested.connect(self.goto)
+        pending_fix: list[dict] = []
+        dlg.remediate_requested.connect(lambda opts: pending_fix.append(opts))
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
+        if not pending_fix:
+            return
+        opts = pending_fix[0]
+        output = self._edit_output(str(Path(tab.path).with_name(Path(tab.path).stem + '_erisilebilir.pdf')))
+        if not output:
+            return
+
+        def _do_remediate():
+            res = remediate_pdf_accessibility(
+                tab.path,
+                output,
+                title=opts['title'],
+                lang=opts['lang'],
+                display_doc_title=opts['display_doc_title'],
+                auto_bookmarks=opts['auto_bookmarks'],
+                fix_form_tooltips=opts['fix_form_tooltips'],
+                password=tab.password,
+            )
+            return res['output']
+
+        self._run_op('Erişilebilirlik iyileştirme', _do_remediate)
+
+    def prompt_command_dialog(self, _checked=False):
+        from studio_beyond_dialogs import PromptCommandDialog
+        dlg = PromptCommandDialog(self, parent=self)
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return
+            plan = dlg.selected_plan
+        finally:
+            dlg.deleteLater()
+        if plan and plan.supported:
+            self._execute_command_plan(plan)
+
+    def _execute_command_plan(self, plan):
+        if plan.requires_document and not self.require():
+            return
+        intent = plan.intent
+        params = plan.params or {}
+        if intent == 'focus_mode':
+            self.toggle_focus_mode()
+        elif intent == 'dark_theme':
+            self.toggle_dark_theme(params.get('enabled', True))
+        elif intent == 'rotate':
+            tab = self.require()
+            if tab:
+                pages = params.get('pages') or [tab.index]
+                angle = int(params.get('angle', 90))
+                output = self._prepare_safe_save('Sayfa döndürme', '_donmus')
+                if output:
+                    self._run_op('Sayfa döndürme', rotate, tab.path, pages, angle, output, password=tab.password)
+        elif intent == 'delete_pages':
+            self.delete_selected()
+        elif intent == 'extract_pages':
+            self.export_selected_pages()
+        elif intent == 'colorize':
+            self.colorize_pdf_dialog(preset_mode=params.get('mode'), preset_pages=params.get('pages'))
+        elif intent == 'qr_stamp':
+            self.qr_stamp_dialog(preset_page=params.get('page'), preset_payload=params.get('payload'))
+        elif intent == 'watermark':
+            tab = self.require()
+            if tab:
+                text = str(params.get('text') or 'GİZLİ')
+                output = self._prepare_safe_save('Filigran ekleme', '_filigran')
+                if output:
+                    self._run_op('Filigran ekleme', add_watermark, tab.path, text, output, password=tab.password)
+        elif intent == 'page_numbers':
+            self.number_document()
+        elif intent == 'accessibility_audit':
+            self.accessibility_audit_dialog()
+        elif intent == 'auto_bookmarks':
+            self.edit_bookmarks_dialog()
+        elif intent == 'compress':
+            self.compress_pdf_dialog()
+        elif intent == 'pii_redact':
+            self.auto_redact_pii_dialog()
+        elif intent == 'ocr':
+            self.ocr_document()
+        elif intent == 'ai_summary':
+            self.ai_assistant_dialog()
+
+    def toggle_direct_textbox_mode(self, checked=None):
+        tab = self.current()
+        if checked is None:
+            checked = not bool(getattr(tab, 'direct_textbox_mode', False)) if tab else False
+        checked = bool(checked)
+        if hasattr(self, 'direct_textbox_action'):
+            self.direct_textbox_action.blockSignals(True)
+            self.direct_textbox_action.setChecked(checked)
+            self.direct_textbox_action.blockSignals(False)
+        if tab is not None and hasattr(tab, 'set_direct_textbox_mode'):
+            tab.set_direct_textbox_mode(checked)
+
+    @requires_pro
+    def _commit_direct_textbox(self, tab, page_idx: int, rect: tuple, text: str, fontsize: int, color: tuple):
+        output = self._prepare_safe_save('Metin ekleme', '_metin')
+        if not output:
+            return
+        self._run_op(
+            'Metin ekleme',
+            add_text_box,
+            tab.path,
+            int(page_idx),
+            str(text),
+            output,
+            password=tab.password,
+            rect=rect,
+            fontsize=int(fontsize),
+            color=color,
+            bg_color=None,
+            bg_opacity=0.0,
+            verify=True,
+        )
+
+    @requires_pro
+    def save_inline_form_updates(self):
+        tab = self.require()
+        if not tab or not getattr(tab, 'pending_form_updates', None):
+            return
+        if tab._active_form_editor is not None:
+            tab._close_inline_form_editor(commit=True)
+        updates = tab.pending_form_updates_list()
+        if not updates:
+            return
+        from advanced_pdf_tools import fill_form_fields
+        output = self._prepare_safe_save('Form doldurma', '_form')
+        if not output:
+            return
+        self._run_op(
+            'Form doldurma',
+            fill_form_fields,
+            tab.path,
+            output,
+            updates,
+            password=tab.password,
+        )
+        tab.clear_pending_form_updates()
+
+    def other_document_tabs(self, current_tab) -> list[DocumentTab]:
+        """Return all open DocumentTab instances other than current_tab."""
+        return [
+            self.tabs.widget(i)
+            for i in range(1, self.tabs.count())
+            if isinstance(self.tabs.widget(i), DocumentTab) and self.tabs.widget(i) is not current_tab
+        ]
+
+    @requires_pro
+    def transfer_pages_between_tabs(self, src_tab, dst_tab, pages: list[int], *, move: bool = False) -> bool:
+        """Copy or move selected pages from src_tab into dst_tab atomically with undo history."""
+        sorted_pages = sorted({int(p) for p in pages if 0 <= int(p) < len(src_tab.pdf)})
+        if not sorted_pages:
+            return False
+        if move and len(sorted_pages) >= len(src_tab.pdf):
+            QMessageBox.warning(
+                self,
+                tr('Sayfa taşıma'),
+                tr('Tüm sayfalar taşınamaz; kaynak PDF’de en az bir sayfa kalmalıdır.'),
+            )
+            return False
+        src_path = str(Path(src_tab.path).resolve())
+        dst_path = str(Path(dst_tab.path).resolve())
+        dst_dir = Path(dst_path).parent
+        src_dir = Path(src_path).parent
+        with tempfile.NamedTemporaryFile(prefix='.quantoria-xfer-', suffix='.pdf', dir=dst_dir, delete=False) as tf:
+            tmp_dst = Path(tf.name)
+        tmp_src = None
+        try:
+            insert_pdf_pages(
+                dst_path,
+                src_path,
+                sorted_pages,
+                len(dst_tab.pdf),
+                str(tmp_dst),
+                password=dst_tab.password,
+                other_password=src_tab.password,
+            )
+            title = 'Sayfa taşıma' if move else 'Sayfa kopyalama'
+            self._commit_inplace(dst_path, str(tmp_dst), title)
+            if move:
+                with tempfile.NamedTemporaryFile(prefix='.quantoria-mv-', suffix='.pdf', dir=src_dir, delete=False) as tf2:
+                    tmp_src = Path(tf2.name)
+                delete_pages(src_path, sorted_pages, str(tmp_src), password=src_tab.password)
+                self._commit_inplace(src_path, str(tmp_src), title)
+            msg = tr('Sayfalar diğer sekmeye taşındı') if move else tr('Sayfalar diğer sekmeye kopyalandı')
+            self.statusBar().showMessage(f"{msg}: {Path(dst_path).name}", 5000)
+            return True
+        except Exception as exc:
+            QMessageBox.critical(self, tr('Sayfa taşıma' if move else 'Sayfa kopyalama'), tr(str(exc)))
+            return False
+        finally:
+            tmp_dst.unlink(missing_ok=True)
+            if tmp_src is not None:
+                tmp_src.unlink(missing_ok=True)
     def underline_selection(self): self._annotation('underline','Altını çizme')
     def strikeout_selection(self): self._annotation('strikeout','Üstünü çizme')
 
@@ -3816,6 +4258,20 @@ class MainWindow(QMainWindow):
         tab.scroll.verticalScrollBar().valueChanged.connect(
             lambda _v, t=tab: self._mirror_split_scroll(t))
         tab.link_hovered.connect(lambda hint: self.statusBar().showMessage(hint, 3000) if hint else self.refresh())
+        def _on_search_result_selected(match_idx: int, t=tab):
+            if 0 <= match_idx < len(t.matches):
+                t.match_index = match_idx
+                t.jump_to_match(match_idx)
+                self.refresh()
+                self._update_match_status(t)
+        tab.search_result_selected.connect(_on_search_result_selected)
+        tab.highlighter_save_requested.connect(self.apply_staged_highlights)
+        tab.ocr_requested.connect(self.ocr_document)
+        tab.direct_textbox_committed.connect(
+            lambda p, r, txt, fs, col, t=tab: self._commit_direct_textbox(t, p, r, txt, fs, col)
+        )
+        tab.inline_form_save_requested.connect(self.save_inline_form_updates)
+        tab.ink_save_requested.connect(self.apply_staged_ink)
         if hasattr(self, 'hand_action') and self.hand_action.isChecked():
             tab.set_interaction_mode('hand')
         if hasattr(self, 'facing_action') and self.facing_action.isChecked():
@@ -4210,6 +4666,8 @@ class MainWindow(QMainWindow):
             tab.match_index = -1
             tab.last_search_meta = None
             tab.show_search_hits()
+            if hasattr(tab, 'update_search_results_panel'):
+                tab.update_search_results_panel('', [], [])
 
     def find_text(self):
         tab = self.require()
@@ -4258,6 +4716,8 @@ class MainWindow(QMainWindow):
         tab.match_index = -1
         tab.last_search_meta = meta
         tab.show_search_hits()
+        if hasattr(tab, 'update_search_results_panel'):
+            tab.update_search_results_panel(term, found, meta.get('snippets'))
         if found:
             self.next_match()
             return
@@ -4770,6 +5230,15 @@ class MainWindow(QMainWindow):
             return
         if hasattr(tab, 'pending_redaction_count') and tab.pending_redaction_count() > 0:
             self.apply_staged_redactions()
+            return
+        if hasattr(tab, 'pending_highlight_count') and tab.pending_highlight_count() > 0:
+            self.apply_staged_highlights()
+            return
+        if getattr(tab, 'pending_form_updates', None):
+            self.save_inline_form_updates()
+            return
+        if hasattr(tab, 'pending_ink_count') and tab.pending_ink_count() > 0:
+            self.apply_staged_ink()
             return
         self.save_as()
 

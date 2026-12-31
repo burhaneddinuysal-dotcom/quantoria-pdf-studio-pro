@@ -171,6 +171,23 @@ QToolButton#floatingPillBtn:hover { background: #334155; color: #ffffff; }
 QFrame#studioInspector { background: #ffffff; border-left: 1px solid #dce3f0; }
 QLabel#inspectorTitle { color: #1e293b; font-size: 13px; font-weight: 800; background: transparent; }
 QLabel#inspectorBadge { background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 700; }
+QFrame#searchResultsPanel { background: #ffffff; border-left: 1px solid #dce3f0; }
+QLabel#searchResultsTitle { color: #1e293b; font-size: 12px; font-weight: 700; background: transparent; }
+QListWidget#searchResultsList { background: #ffffff; border: 0; outline: 0; padding: 2px; }
+QListWidget#searchResultsList::item { padding: 7px 9px; border-radius: 6px; margin: 1px 0; color: #23324b; }
+QListWidget#searchResultsList::item:hover { background: #f1f5fc; }
+QListWidget#searchResultsList::item:selected { background: #e8efff; color: #174db2; font-weight: 600; }
+QFrame#ocrHintBanner { background: #fffbeb; border-bottom: 1px solid #fcd34d; }
+QFrame#ocrHintBanner QLabel { color: #92400e; font-weight: 500; background: transparent; }
+QFrame#highlighterBar { background: #fefce8; border-bottom: 1px solid #fde047; }
+QFrame#highlighterBar QLabel { color: #713f12; font-weight: 600; background: transparent; }
+QToolButton#swatchBtn { border: 2px solid transparent; border-radius: 7px; padding: 3px 9px; font-size: 11px; font-weight: 600; color: #1e293b; }
+QToolButton#swatchBtn:checked { border: 2px solid #1e293b; }
+QFrame#formEditBar { background: #eff6ff; border-bottom: 1px solid #bfdbfe; }
+QFrame#formEditBar QLabel { color: #1e3a8a; font-weight: 600; background: transparent; }
+QFrame#inlineTextBoxOverlay { background: #ffffff; border: 2px solid #2563eb; border-radius: 8px; }
+QFrame#inkDrawBar { background: #fef2f2; border-bottom: 1px solid #fecaca; }
+QFrame#inkDrawBar QLabel { color: #991b1b; font-weight: 600; background: transparent; }
 """
 
 DARK_STYLE = """
@@ -311,6 +328,23 @@ QToolButton#floatingPillBtn:hover { background: #1e3a8a; color: #ffffff; }
 QFrame#studioInspector { background: #111a2c; border-left: 1px solid #24324a; }
 QLabel#inspectorTitle { color: #f8fafc; font-size: 13px; font-weight: 800; background: transparent; }
 QLabel#inspectorBadge { background: #1e3a8a; color: #dbeafe; border: 1px solid #3b82f6; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 700; }
+QFrame#searchResultsPanel { background: #111a2c; border-left: 1px solid #24324a; }
+QLabel#searchResultsTitle { color: #f8fafc; font-size: 12px; font-weight: 700; background: transparent; }
+QListWidget#searchResultsList { background: #111a2c; border: 0; outline: 0; padding: 2px; }
+QListWidget#searchResultsList::item { padding: 7px 9px; border-radius: 6px; margin: 1px 0; color: #e2e8f0; }
+QListWidget#searchResultsList::item:hover { background: #1e293b; }
+QListWidget#searchResultsList::item:selected { background: #1d4ed8; color: #ffffff; font-weight: 600; }
+QFrame#ocrHintBanner { background: #3b2a09; border-bottom: 1px solid #92400e; }
+QFrame#ocrHintBanner QLabel { color: #fde68a; font-weight: 500; background: transparent; }
+QFrame#highlighterBar { background: #2e2508; border-bottom: 1px solid #a16207; }
+QFrame#highlighterBar QLabel { color: #fef08a; font-weight: 600; background: transparent; }
+QToolButton#swatchBtn { border: 2px solid transparent; border-radius: 7px; padding: 3px 9px; font-size: 11px; font-weight: 600; color: #0f172a; }
+QToolButton#swatchBtn:checked { border: 2px solid #f8fafc; }
+QFrame#formEditBar { background: #172554; border-bottom: 1px solid #2563eb; }
+QFrame#formEditBar QLabel { color: #dbeafe; font-weight: 600; background: transparent; }
+QFrame#inlineTextBoxOverlay { background: #162033; border: 2px solid #60a5fa; border-radius: 8px; }
+QFrame#inkDrawBar { background: #2a1215; border-bottom: 1px solid #991b1b; }
+QFrame#inkDrawBar QLabel { color: #fecaca; font-weight: 600; background: transparent; }
 """
 
 _PATHS = {
@@ -683,3 +717,25 @@ def language_badge_icon(code: str) -> QIcon:
             icon.addPixmap(pixmap)
         _CACHE[cache_key] = icon
     return _CACHE[cache_key]
+
+
+def is_dark_parent(parent) -> bool:
+    """Return True if parent (or a nearby ancestor) has dark_mode enabled."""
+    node = parent
+    for _ in range(4):
+        if node is None:
+            return False
+        if bool(getattr(node, "dark_mode", False)):
+            return True
+        getter = getattr(node, "parentWidget", None)
+        node = getter() if callable(getter) else getattr(node, "parent", None)
+        if callable(node):
+            node = None
+    return False
+
+
+def dialog_stylesheet(parent, *, extra_light: str = "", extra_dark: str = "") -> str:
+    """Return cohesive STYLE or DARK_STYLE for secondary dialogs matching parent theme."""
+    if is_dark_parent(parent):
+        return DARK_STYLE + extra_dark
+    return STYLE + extra_light

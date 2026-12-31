@@ -10,10 +10,10 @@ import time
 import fitz
 import pypdfium2 as pdfium
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QSplitter, QTabWidget, QToolButton,
+    QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QSpinBox, QSplitter, QTabWidget, QToolButton,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -202,6 +202,96 @@ class StickyNoteDialog(QDialog):
         return str(self.status_combo.currentData() or "None")
 
 
+class InlineTextBoxOverlay(QFrame):
+    """Canvas-native text box editor placed directly at a clicked PDF coordinate."""
+    committed = Signal(int, tuple, str, int, tuple)
+    cancelled = Signal()
+
+    _COLORS = (
+        ("Siyah", (0.07, 0.09, 0.15)),
+        ("Lacivert", (0.09, 0.24, 0.47)),
+        ("Kırmızı", (0.72, 0.11, 0.11)),
+    )
+
+    def __init__(self, page_index: int, pdf_point: tuple[float, float], page_size: tuple[float, float], parent=None):
+        super().__init__(parent)
+        self.setObjectName("inlineTextBoxOverlay")
+        self.page_index = int(page_index)
+        self.pdf_point = (float(pdf_point[0]), float(pdf_point[1]))
+        self.page_size = (float(page_size[0]), float(page_size[1]))
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(5)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(4)
+        self.size_spin = QSpinBox(self)
+        self.size_spin.setRange(8, 48)
+        self.size_spin.setValue(12)
+        self.size_spin.setToolTip("pt")
+        bar.addWidget(self.size_spin)
+        self.color_combo = QComboBox(self)
+        for label, rgb in self._COLORS:
+            self.color_combo.addItem(tr(label), rgb)
+        bar.addWidget(self.color_combo)
+        bar.addStretch(1)
+        self.ok_btn = QPushButton(tr("Ekle"), self)
+        self.ok_btn.setStyleSheet("padding: 3px 9px; font-size: 11px;")
+        self.ok_btn.clicked.connect(self.commit)
+        bar.addWidget(self.ok_btn)
+        self.cancel_btn = QPushButton(tr("İptal"), self)
+        self.cancel_btn.setObjectName("secondary")
+        self.cancel_btn.setStyleSheet("padding: 3px 8px; font-size: 11px;")
+        self.cancel_btn.clicked.connect(self._cancel)
+        bar.addWidget(self.cancel_btn)
+        lay.addLayout(bar)
+
+        self.editor = QPlainTextEdit(self)
+        self.editor.setPlaceholderText(tr("Metninizi yazın…"))
+        self.editor.setMinimumSize(210, 62)
+        self.editor.installEventFilter(self)
+        lay.addWidget(self.editor)
+        self.setMinimumWidth(240)
+        self.adjustSize()
+
+    def eventFilter(self, obj, event):
+        if obj is self.editor and event.type() == QEvent.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Escape:
+                self._cancel()
+                return True
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and (
+                event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            ):
+                self.commit()
+                return True
+        return super().eventFilter(obj, event)
+
+    def _cancel(self):
+        self.cancelled.emit()
+        self.hide()
+        self.deleteLater()
+
+    def commit(self):
+        text = self.editor.toPlainText().strip()
+        if not text:
+            self._cancel()
+            return
+        pw, ph = self.page_size
+        x0 = max(6.0, min(max(6.0, pw - 90.0), self.pdf_point[0]))
+        y0 = max(6.0, min(max(6.0, ph - 30.0), self.pdf_point[1]))
+        fontsize = int(self.size_spin.value())
+        lines = text.splitlines() or [text]
+        longest = max(len(ln) for ln in lines)
+        est_w = max(140.0, min(pw - x0 - 6.0, longest * fontsize * 0.62 + 18.0))
+        est_h = max(fontsize * 1.9, min(ph - y0 - 6.0, len(lines) * fontsize * 1.45 + 14.0))
+        rect = (x0, y0, min(pw - 2.0, x0 + est_w), min(ph - 2.0, y0 + est_h))
+        rgb = tuple(float(c) for c in (self.color_combo.currentData() or (0.07, 0.09, 0.15)))
+        self.committed.emit(self.page_index, rect, text, fontsize, rgb)
+        self.hide()
+        self.deleteLater()
+
+
 class FloatingSelectionBar(QFrame):
     """Compact floating action pill anchored near the active text selection."""
     action_triggered = Signal(str)
@@ -280,13 +370,25 @@ class ClickablePage(QLabel):
     drag_started = Signal(int, float, float, bool)
     drag_moved = Signal(int, object)
     drag_finished = Signal(int, object)
+    textbox_place_requested = Signal(int, float, float)
+    form_checkbox_toggled = Signal(int, dict)
+    form_field_edit_requested = Signal(int, dict)
+    ink_stroke_finished = Signal(int, list)
 
-    def __init__(self, page_index, words_provider, links_provider=None, annotations_provider=None):
+    def __init__(self, page_index, words_provider, links_provider=None, annotations_provider=None, form_fields_provider=None):
         super().__init__()
         self.page_index = page_index
         self.words_provider = words_provider
         self.links_provider = links_provider
         self.annotations_provider = annotations_provider
+        self.form_fields_provider = form_fields_provider
+        self.direct_textbox_mode = False
+        self.ink_draw_mode = False
+        self.ink_color_rgb = (0.86, 0.15, 0.15)
+        self.ink_width = 2.5
+        self.pending_ink_strokes: list[dict] = []
+        self._active_ink_points: list[tuple[float, float]] = []
+        self.pending_form_values: dict[int, object] = {}
         self.zoom = 1.0
         self.interaction_mode = "select"
         self.smart_column_selection = True
@@ -309,11 +411,42 @@ class ClickablePage(QLabel):
         self.speech_rects = []
         self.redaction_marks = []
         self.redaction_preview_mode = False
+        self.pending_highlights: list[dict] = []
         self.appearance = "normal"
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setCursor(Qt.CursorShape.IBeamCursor)
         self.setMouseTracking(True)
         self.setStyleSheet('background:white; border:1px solid #d3dae5;')
+
+    def _form_field_at(self, point):
+        if not self.form_fields_provider:
+            return None
+        px, py = point
+        for field in self.form_fields_provider(self.page_index):
+            x0, y0, x1, y1 = field["rect"]
+            if x0 <= px <= x1 and y0 <= py <= y1:
+                return field
+        return None
+
+    def set_direct_textbox_mode(self, enabled: bool):
+        self.direct_textbox_mode = bool(enabled)
+        if self.direct_textbox_mode or self.ink_draw_mode:
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        elif self.interaction_mode == "hand":
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.setCursor(Qt.CursorShape.IBeamCursor)
+
+    def set_ink_draw_mode(self, enabled: bool):
+        self.ink_draw_mode = bool(enabled)
+        self._active_ink_points = []
+        if self.ink_draw_mode or self.direct_textbox_mode:
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        elif self.interaction_mode == "hand":
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.setCursor(Qt.CursorShape.IBeamCursor)
+        self.update()
 
     def set_interaction_mode(self, mode: str):
         self.interaction_mode = "hand" if mode == "hand" else "select"
@@ -413,6 +546,24 @@ class ClickablePage(QLabel):
                 event.accept()
                 return
             point = self._pdf_point(event.position())
+            if self.ink_draw_mode:
+                self._active_ink_points = [point]
+                self.update()
+                event.accept()
+                return
+            if self.direct_textbox_mode:
+                self.last_click = point
+                self.textbox_place_requested.emit(self.page_index, point[0], point[1])
+                event.accept()
+                return
+            field = self._form_field_at(point)
+            if field is not None and not getattr(self, "_suppress_form_click", False):
+                if field["type"] == fitz.PDF_WIDGET_TYPE_CHECKBOX:
+                    self.form_checkbox_toggled.emit(self.page_index, field)
+                else:
+                    self.form_field_edit_requested.emit(self.page_index, field)
+                event.accept()
+                return
             if (self._double_point is not None and time.monotonic() < self._triple_deadline
                 and abs(point[0] - self._double_point[0]) < 8 / self.zoom
                 and abs(point[1] - self._double_point[1]) < 8 / self.zoom):
@@ -448,6 +599,14 @@ class ClickablePage(QLabel):
                 delta = event.globalPosition() - self._pan_last
                 self._pan_last = event.globalPosition()
                 self.pan_requested.emit(int(round(delta.x())), int(round(delta.y())))
+                event.accept()
+                return
+            if self.ink_draw_mode and self._active_ink_points:
+                pt = self._pdf_point(event.position())
+                lx, ly = self._active_ink_points[-1]
+                if abs(pt[0] - lx) + abs(pt[1] - ly) >= 1.2:
+                    self._active_ink_points.append(pt)
+                    self.update()
                 event.accept()
                 return
             if self.start is not None:
@@ -512,6 +671,15 @@ class ClickablePage(QLabel):
                 self.setCursor(Qt.CursorShape.OpenHandCursor)
                 event.accept()
                 return
+            if self.ink_draw_mode and self._active_ink_points:
+                pts = list(self._active_ink_points)
+                self._active_ink_points = []
+                if len(pts) == 1:
+                    pts.append((pts[0][0] + 0.8, pts[0][1] + 0.8))
+                self.ink_stroke_finished.emit(self.page_index, pts)
+                self.update()
+                event.accept()
+                return
             if self.start is not None:
                 if not self._fixed_rects:
                     if self._managed_selection:
@@ -574,6 +742,45 @@ class ClickablePage(QLabel):
             painter.setPen(QPen(QColor(5, 150, 105, 190), 1.5))
             for x0, y0, x1, y1 in self.speech_rects:
                 painter.drawRect(int(x0 * self.zoom) - 2, int(y0 * self.zoom) - 1, max(1, int((x1 - x0) * self.zoom)) + 4, max(1, int((y1 - y0) * self.zoom)) + 2)
+        if self.pending_highlights:
+            painter.setPen(Qt.PenStyle.NoPen)
+            for item in self.pending_highlights:
+                x0, y0, x1, y1 = item["rect"]
+                rgb = item.get("rgb", (1.0, 0.92, 0.25))
+                painter.setBrush(QColor(int(rgb[0] * 255), int(rgb[1] * 255), int(rgb[2] * 255), 118))
+                painter.drawRect(
+                    int(x0 * self.zoom),
+                    int(y0 * self.zoom),
+                    max(1, int((x1 - x0) * self.zoom)),
+                    max(1, int((y1 - y0) * self.zoom)),
+                )
+        if self.form_fields_provider:
+            fields = self.form_fields_provider(self.page_index)
+            for field in fields:
+                xref = int(field["xref"])
+                x0, y0, x1, y1 = field["rect"]
+                rx, ry = int(x0 * self.zoom), int(y0 * self.zoom)
+                rw = max(2, int((x1 - x0) * self.zoom))
+                rh = max(2, int((y1 - y0) * self.zoom))
+                edited = xref in self.pending_form_values
+                if edited:
+                    painter.setBrush(QColor(219, 234, 254, 155))
+                    painter.setPen(QPen(QColor(37, 99, 235, 225), 1.5))
+                else:
+                    painter.setBrush(QColor(59, 130, 246, 20))
+                    painter.setPen(QPen(QColor(59, 130, 246, 115), 1.0, Qt.PenStyle.DashLine))
+                painter.drawRect(rx, ry, rw, rh)
+                if edited:
+                    val = self.pending_form_values[xref]
+                    if field["type"] == fitz.PDF_WIDGET_TYPE_CHECKBOX:
+                        if bool(val):
+                            painter.setPen(QPen(QColor(29, 78, 216), 2.0))
+                            painter.drawLine(rx + 2, ry + rh // 2, rx + rw // 2 - 1, ry + rh - 3)
+                            painter.drawLine(rx + rw // 2 - 1, ry + rh - 3, rx + rw - 2, ry + 3)
+                    else:
+                        painter.setPen(QColor(15, 23, 42))
+                        painter.drawText(QRect(rx + 2, ry, max(1, rw - 4), rh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, str(val))
+            painter.setPen(Qt.PenStyle.NoPen)
         if self.redaction_marks:
             if self.redaction_preview_mode:
                 painter.setBrush(QColor(15, 23, 42, 248))
@@ -598,6 +805,36 @@ class ClickablePage(QLabel):
                 max(6, int((x1 - x0) * self.zoom)) + 6,
                 max(6, int((y1 - y0) * self.zoom)) + 6,
             )
+        if self.pending_ink_strokes or self._active_ink_points:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for stroke in self.pending_ink_strokes:
+                pts = stroke.get("points") or ()
+                if len(pts) < 2:
+                    continue
+                rgb = stroke.get("rgb", (0.86, 0.15, 0.15))
+                w = max(1.0, float(stroke.get("width", 2.5)) * self.zoom)
+                pen = QPen(QColor(int(rgb[0] * 255), int(rgb[1] * 255), int(rgb[2] * 255), 235), w)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                path = QPainterPath()
+                path.moveTo(pts[0][0] * self.zoom, pts[0][1] * self.zoom)
+                for px, py in pts[1:]:
+                    path.lineTo(px * self.zoom, py * self.zoom)
+                painter.drawPath(path)
+            if len(self._active_ink_points) >= 2:
+                rgb = self.ink_color_rgb
+                w = max(1.0, float(self.ink_width) * self.zoom)
+                pen = QPen(QColor(int(rgb[0] * 255), int(rgb[1] * 255), int(rgb[2] * 255), 220), w)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(pen)
+                path = QPainterPath()
+                path.moveTo(self._active_ink_points[0][0] * self.zoom, self._active_ink_points[0][1] * self.zoom)
+                for px, py in self._active_ink_points[1:]:
+                    path.lineTo(px * self.zoom, py * self.zoom)
+                painter.drawPath(path)
         painter.end()
 
     def _context_menu(self):
@@ -651,6 +888,7 @@ class ClickablePage(QLabel):
         else:
             _add(menu, 'Buradan sesli oku', 'read_from_here')
             _add(menu, 'Bu bloğu düzenle…', 'edit_block')
+            _add(menu, 'Buraya doğrudan yaz', 'direct_text_box_here', 'text_block')
             _add(menu, 'Metin kutusu ekle…', 'add_text_box_here', 'text_box')
             _add(menu, 'Yapışkan not ekle…', 'add_note_here', 'note')
             _add(menu, 'Panodaki metni ekle', 'paste')
@@ -714,7 +952,13 @@ class DocumentTab(QWidget):
     link_hovered = Signal(str)
     redaction_apply_requested = Signal()
     redaction_marks_changed = Signal(int)
+    highlighter_save_requested = Signal()
+    ocr_requested = Signal()
+    direct_textbox_committed = Signal(int, tuple, str, int, tuple)
+    inline_form_save_requested = Signal()
+    ink_save_requested = Signal()
     dirty_changed = Signal(bool)
+    search_result_selected = Signal(int)
 
     def __init__(self, path: str, password: str | None = None, parent=None, preferences=None):
         super().__init__(parent)
@@ -745,6 +989,21 @@ class DocumentTab(QWidget):
         self._selection_is_full_page = False
         self.pending_redactions = {}
         self.redaction_preview_mode = False
+        self.highlighter_mode = False
+        self.highlighter_color = "yellow"
+        self.pending_highlights: dict[int, list[dict]] = {}
+        self._highlight_history: list[list[tuple[int, dict]]] = []
+        self.direct_textbox_mode = False
+        self._active_textbox_overlay: InlineTextBoxOverlay | None = None
+        self._form_fields_cache: dict[int, list[dict]] = {}
+        self.pending_form_updates: dict[tuple[int, int], dict] = {}
+        self._active_form_editor = None
+        self._active_form_meta: tuple[int, dict] | None = None
+        self.ink_draw_mode = False
+        self.ink_color = "red"
+        self.ink_width = 2.5
+        self.pending_ink: dict[int, list[dict]] = {}
+        self._ink_history: list[tuple[int, dict]] = []
         self._dirty_reasons: set[str] = set()
         self._last_dirty_state = False
         self.signed_status: dict = {"is_signed": False}
@@ -896,9 +1155,9 @@ class DocumentTab(QWidget):
         self.scroll.zoom_requested.connect(self._wheel_zoom)
         self.scroll.setWidgetResizable(True)
         self.scroll.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
-        self.scroll.setStyleSheet('QScrollArea {background:#dfe6f0; border:0;}')
+        self.scroll.setStyleSheet('QScrollArea {background:#e5ebf3; border:0;}')
         self.stack = QWidget()
-        self.stack.setStyleSheet('background:#dfe6f0;')
+        self.stack.setStyleSheet('background:#e5ebf3;')
         self.pages_layout = QGridLayout(self.stack)
         self.pages_layout.setContentsMargins(22, 20, 22, 25)
         self.pages_layout.setSpacing(19)
@@ -974,15 +1233,172 @@ class DocumentTab(QWidget):
         rb_lay.addWidget(self.redaction_clear_btn)
         self.redaction_bar.hide()
 
+        self.ocr_banner = QFrame()
+        self.ocr_banner.setObjectName("ocrHintBanner")
+        ocr_lay = QHBoxLayout(self.ocr_banner)
+        ocr_lay.setContentsMargins(12, 6, 12, 6)
+        ocr_lay.setSpacing(8)
+        self.ocr_banner_label = QLabel(tr("Bu belge taranmış görünüyor (aranabilir metin katmanı yok)."))
+        self.ocr_banner_label.setWordWrap(True)
+        ocr_lay.addWidget(self.ocr_banner_label, 1)
+        self.ocr_start_btn = QPushButton(tr("OCR Başlat"))
+        self.ocr_start_btn.clicked.connect(self.ocr_requested.emit)
+        ocr_lay.addWidget(self.ocr_start_btn)
+        ocr_close_btn = QPushButton(tr("Kapat"))
+        ocr_close_btn.setObjectName("secondary")
+        ocr_close_btn.clicked.connect(self.ocr_banner.hide)
+        ocr_lay.addWidget(ocr_close_btn)
+        self.ocr_banner.hide()
+
+        self.highlighter_bar = QFrame()
+        self.highlighter_bar.setObjectName("highlighterBar")
+        hl_lay = QHBoxLayout(self.highlighter_bar)
+        hl_lay.setContentsMargins(12, 5, 12, 5)
+        hl_lay.setSpacing(6)
+        self.highlighter_bar_label = QLabel(tr("Vurgulayıcı etkin"))
+        hl_lay.addWidget(self.highlighter_bar_label)
+        self._highlight_swatch_btns: dict[str, QToolButton] = {}
+        for key, label, hx in (
+            ("yellow", "Sarı", "#fde047"),
+            ("green", "Yeşil", "#86efac"),
+            ("pink", "Pembe", "#f9a8d4"),
+            ("blue", "Mavi", "#93c5fd"),
+        ):
+            btn = QToolButton()
+            btn.setObjectName("swatchBtn")
+            btn.setCheckable(True)
+            btn.setChecked(key == self.highlighter_color)
+            btn.setText(tr(label))
+            btn.setStyleSheet(f"QToolButton#swatchBtn {{ background: {hx}; }}")
+            btn.clicked.connect(lambda _c=False, k=key: self.set_highlighter_color(k))
+            self._highlight_swatch_btns[key] = btn
+            hl_lay.addWidget(btn)
+        hl_lay.addStretch(1)
+        self.hl_undo_btn = QPushButton(tr("Geri al"))
+        self.hl_undo_btn.setObjectName("secondary")
+        self.hl_undo_btn.clicked.connect(self.undo_last_staged_highlight)
+        hl_lay.addWidget(self.hl_undo_btn)
+        self.hl_save_btn = QPushButton(tr("Kaydet"))
+        self.hl_save_btn.clicked.connect(self.highlighter_save_requested.emit)
+        hl_lay.addWidget(self.hl_save_btn)
+        self.hl_clear_btn = QPushButton(tr("Temizle"))
+        self.hl_clear_btn.setObjectName("secondary")
+        self.hl_clear_btn.clicked.connect(self.clear_staged_highlights)
+        hl_lay.addWidget(self.hl_clear_btn)
+        self.hl_close_btn = QPushButton(tr("Kapat"))
+        self.hl_close_btn.setObjectName("secondary")
+        self.hl_close_btn.clicked.connect(lambda: self.set_highlighter_mode(False))
+        hl_lay.addWidget(self.hl_close_btn)
+        self.highlighter_bar.hide()
+
+        self.form_edit_bar = QFrame()
+        self.form_edit_bar.setObjectName("formEditBar")
+        fb_lay = QHBoxLayout(self.form_edit_bar)
+        fb_lay.setContentsMargins(12, 5, 12, 5)
+        fb_lay.setSpacing(8)
+        self.form_edit_bar_label = QLabel(tr("Form düzenlendi"))
+        fb_lay.addWidget(self.form_edit_bar_label, 1)
+        self.form_save_btn = QPushButton(tr("Formu Kaydet"))
+        self.form_save_btn.clicked.connect(self.inline_form_save_requested.emit)
+        fb_lay.addWidget(self.form_save_btn)
+        self.form_clear_btn = QPushButton(tr("Vazgeç"))
+        self.form_clear_btn.setObjectName("secondary")
+        self.form_clear_btn.clicked.connect(self.clear_pending_form_updates)
+        fb_lay.addWidget(self.form_clear_btn)
+        self.form_edit_bar.hide()
+
+        self.ink_bar = QFrame()
+        self.ink_bar.setObjectName("inkDrawBar")
+        ink_lay = QHBoxLayout(self.ink_bar)
+        ink_lay.setContentsMargins(12, 5, 12, 5)
+        ink_lay.setSpacing(6)
+        self.ink_bar_label = QLabel(tr("Serbest çizim kalemi"))
+        ink_lay.addWidget(self.ink_bar_label)
+        self._ink_swatch_btns: dict[str, QToolButton] = {}
+        for key, label, hx in (
+            ("red", "Kırmızı", "#f87171"),
+            ("blue", "Mavi", "#60a5fa"),
+            ("black", "Siyah", "#94a3b8"),
+            ("green", "Yeşil", "#4ade80"),
+        ):
+            btn = QToolButton()
+            btn.setObjectName("swatchBtn")
+            btn.setCheckable(True)
+            btn.setChecked(key == self.ink_color)
+            btn.setText(tr(label))
+            btn.setStyleSheet(f"QToolButton#swatchBtn {{ background: {hx}; }}")
+            btn.clicked.connect(lambda _c=False, k=key: self.set_ink_color(k))
+            self._ink_swatch_btns[key] = btn
+            ink_lay.addWidget(btn)
+        self.ink_width_combo = QComboBox()
+        for lbl, val in (("1.5 pt", 1.5), ("2.5 pt", 2.5), ("4.5 pt", 4.5)):
+            self.ink_width_combo.addItem(lbl, val)
+        self.ink_width_combo.setCurrentIndex(1)
+        self.ink_width_combo.currentIndexChanged.connect(
+            lambda _i: self.set_ink_width(float(self.ink_width_combo.currentData() or 2.5))
+        )
+        ink_lay.addWidget(self.ink_width_combo)
+        ink_lay.addStretch(1)
+        self.ink_undo_btn = QPushButton(tr("Geri al"))
+        self.ink_undo_btn.setObjectName("secondary")
+        self.ink_undo_btn.clicked.connect(self.undo_last_ink_stroke)
+        ink_lay.addWidget(self.ink_undo_btn)
+        self.ink_save_btn = QPushButton(tr("Kaydet"))
+        self.ink_save_btn.clicked.connect(self.ink_save_requested.emit)
+        ink_lay.addWidget(self.ink_save_btn)
+        self.ink_clear_btn = QPushButton(tr("Temizle"))
+        self.ink_clear_btn.setObjectName("secondary")
+        self.ink_clear_btn.clicked.connect(self.clear_staged_ink)
+        ink_lay.addWidget(self.ink_clear_btn)
+        ink_close_btn = QPushButton(tr("Kapat"))
+        ink_close_btn.setObjectName("secondary")
+        ink_close_btn.clicked.connect(lambda: self.set_ink_draw_mode(False))
+        ink_lay.addWidget(ink_close_btn)
+        self.ink_bar.hide()
+
+        self.search_results_panel = QFrame()
+        self.search_results_panel.setObjectName("searchResultsPanel")
+        self.search_results_panel.setMinimumWidth(220)
+        self.search_results_panel.setMaximumWidth(320)
+        sr_lay = QVBoxLayout(self.search_results_panel)
+        sr_lay.setContentsMargins(8, 8, 8, 8)
+        sr_lay.setSpacing(6)
+        sr_hdr = QHBoxLayout()
+        sr_hdr.setContentsMargins(0, 0, 0, 0)
+        self.search_results_title = QLabel(tr("Arama sonuçları"))
+        self.search_results_title.setObjectName("searchResultsTitle")
+        sr_hdr.addWidget(self.search_results_title, 1)
+        sr_close = QPushButton(tr("Kapat"))
+        sr_close.setObjectName("secondary")
+        sr_close.setStyleSheet("padding: 3px 8px; font-size: 11px;")
+        sr_close.clicked.connect(self.search_results_panel.hide)
+        sr_hdr.addWidget(sr_close)
+        sr_lay.addLayout(sr_hdr)
+        self.search_results_list = QListWidget()
+        self.search_results_list.setObjectName("searchResultsList")
+        self.search_results_list.setAccessibleName(tr("Arama sonuçları"))
+        self.search_results_list.setProperty("interfaceUserItems", True)
+        self.search_results_list.setWordWrap(True)
+        self.search_results_list.itemClicked.connect(self._on_search_result_activated)
+        self.search_results_list.itemActivated.connect(self._on_search_result_activated)
+        sr_lay.addWidget(self.search_results_list, 1)
+        self.search_results_panel.hide()
+
         self.splitter = QSplitter()
         self.splitter.addWidget(self.sidebar)
         self.splitter.addWidget(self.scroll)
+        self.splitter.addWidget(self.search_results_panel)
         self.splitter.setStretchFactor(1, 1)
+        self.splitter.setCollapsible(2, True)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(self.signed_banner)
+        lay.addWidget(self.ocr_banner)
         lay.addWidget(self.form_limit_bar)
+        lay.addWidget(self.highlighter_bar)
+        lay.addWidget(self.ink_bar)
+        lay.addWidget(self.form_edit_bar)
         lay.addWidget(self.redaction_bar)
         lay.addWidget(self.splitter, 1)
 
@@ -991,7 +1407,46 @@ class DocumentTab(QWidget):
         self.refresh_sidebar_panels()
         self._check_complex_form_limits()
         self._check_signed_status()
+        self._check_scanned_status()
+        self.set_dark_mode(bool(getattr(parent, "dark_mode", False)))
         QTimer.singleShot(0, self._render_visible)
+
+    def set_dark_mode(self, enabled: bool):
+        """Synchronize PDF canvas viewport background with the active app theme."""
+        bg = "#0b1220" if enabled else "#e5ebf3"
+        self.scroll.setStyleSheet(f"QScrollArea {{background:{bg}; border:0;}}")
+        self.stack.setStyleSheet(f"background:{bg};")
+
+    def _on_search_result_activated(self, item):
+        if item is None:
+            return
+        idx = item.data(Qt.ItemDataRole.UserRole)
+        if idx is not None:
+            self.search_result_selected.emit(int(idx))
+
+    def update_search_results_panel(self, term: str, matches: list, snippets: list[str] | None = None):
+        """Populate and toggle the contextual search drawer without altering sidebar tabs."""
+        self.search_results_list.blockSignals(True)
+        self.search_results_list.clear()
+        clean_term = (term or "").strip()
+        if not clean_term or not matches:
+            self.search_results_title.setText(tr("Arama sonuçları"))
+            self.search_results_list.blockSignals(False)
+            self.search_results_panel.hide()
+            return
+        snips = snippets if snippets is not None else []
+        for idx, (page_num, _rect) in enumerate(matches):
+            excerpt = str(snips[idx]).strip() if idx < len(snips) and snips[idx] else clean_term
+            row_text = f"{tr('Sayfa')} {page_num + 1} — {excerpt}"
+            it = QListWidgetItem(row_text)
+            it.setData(Qt.ItemDataRole.UserRole, idx)
+            it.setToolTip(row_text)
+            self.search_results_list.addItem(it)
+        self.search_results_title.setText(f"{tr('Arama sonuçları')} ({len(matches)})")
+        if 0 <= self.match_index < len(matches):
+            self.search_results_list.setCurrentRow(self.match_index)
+        self.search_results_list.blockSignals(False)
+        self.search_results_panel.show()
 
     def _check_signed_status(self):
         try:
@@ -1029,6 +1484,35 @@ class DocumentTab(QWidget):
             self._dirty_reasons.discard(str(reason))
         self._emit_dirty_if_changed()
 
+    def _check_scanned_status(self):
+        """Show a non-blocking banner if sampled leading pages have images and no text layer."""
+        try:
+            import fitz
+            with fitz.open(self.path) as doc:
+                if doc.needs_pass and not doc.authenticate(self.password or ""):
+                    self.ocr_banner.hide()
+                    return
+                sample_count = min(3, len(doc))
+                if sample_count <= 0:
+                    self.ocr_banner.hide()
+                    return
+                has_struct = doc.xref_get_key(doc.pdf_catalog(), "StructTreeRoot")[0] != "null"
+                all_scanned = True
+                for i in range(sample_count):
+                    page = doc[i]
+                    if (page.get_text("text") or "").strip():
+                        all_scanned = False
+                        break
+                    if not page.get_images(full=False):
+                        all_scanned = False
+                        break
+                    if has_struct and words_on_page(self.path, i, self.password, smart_columns=False):
+                        all_scanned = False
+                        break
+            self.ocr_banner.setVisible(all_scanned)
+        except Exception:
+            self.ocr_banner.hide()
+
     def dirty_reasons(self) -> list[str]:
         reasons = list(self._dirty_reasons)
         if self.has_unsaved_thumb_order():
@@ -1036,12 +1520,28 @@ class DocumentTab(QWidget):
         cnt = self.pending_redaction_count()
         if cnt > 0:
             reasons.append(f"{tr('Bekleyen redaksiyon işaretleri')} ({cnt})")
+        hl_cnt = self.pending_highlight_count()
+        if hl_cnt > 0:
+            reasons.append(f"{tr('Bekleyen vurgular')} ({hl_cnt})")
+        fm_cnt = len(self.pending_form_updates)
+        if fm_cnt > 0:
+            reasons.append(f"{tr('Bekleyen form düzenlemeleri')} ({fm_cnt})")
+        ink_cnt = self.pending_ink_count()
+        if ink_cnt > 0:
+            reasons.append(f"{tr('Bekleyen çizimler')} ({ink_cnt})")
         return reasons
 
     def is_dirty(self) -> bool:
         if not getattr(self.pdf, "raw", None):
             return False
-        return bool(self._dirty_reasons) or self.has_unsaved_thumb_order() or self.pending_redaction_count() > 0
+        return (
+            bool(self._dirty_reasons)
+            or self.has_unsaved_thumb_order()
+            or self.pending_redaction_count() > 0
+            or self.pending_highlight_count() > 0
+            or self.pending_ink_count() > 0
+            or bool(self.pending_form_updates)
+        )
 
     def _emit_dirty_if_changed(self):
         cur = self.is_dirty()
@@ -1330,6 +1830,26 @@ class DocumentTab(QWidget):
             _add("Seçili sayfaları dışa aktar…", "extract", "export")
             _add("Yan bölmede aç", "open_in_split", "split")
             _add("Sayfa düzenleyici…", "organize_pages", "pages")
+            if self.owner is not None and hasattr(self.owner, "other_document_tabs"):
+                others = self.owner.other_document_tabs(self)
+                if others:
+                    copy_menu = menu.addMenu(command_icon("copy"), tr("Başka sekmeye kopyala"))
+                    for dst in others:
+                        act = copy_menu.addAction(command_icon("file"), Path(dst.path).name)
+                        act.triggered.connect(
+                            lambda _c=False, d=dst, ps=list(target_pages): self.owner.transfer_pages_between_tabs(
+                                self, d, ps, move=False
+                            )
+                        )
+                    move_menu = menu.addMenu(command_icon("move"), tr("Başka sekmeye taşı"))
+                    move_menu.setEnabled(len(target_pages) < len(self.pdf))
+                    for dst in others:
+                        act = move_menu.addAction(command_icon("file"), Path(dst.path).name)
+                        act.triggered.connect(
+                            lambda _c=False, d=dst, ps=list(target_pages): self.owner.transfer_pages_between_tabs(
+                                self, d, ps, move=True
+                            )
+                        )
             menu.addSeparator()
             del_label = "Seçili sayfaları sil" if len(target_pages) > 1 else "Sayfayı sil"
             _add(del_label, "delete", "trash", enabled=len(target_pages) < len(self.pdf))
@@ -1662,13 +2182,21 @@ class DocumentTab(QWidget):
             finally:
                 page.close()
             self.page_sizes.append((width, height))
-            label = ClickablePage(i, self.page_words, self.page_links, self.page_annotations)
+            label = ClickablePage(
+                i, self.page_words, self.page_links, self.page_annotations, self.page_form_fields
+            )
             label.zoom = self.zoom
             label.appearance = self.preferences.appearance
             label.smart_column_selection = self.smart_column_selection
             label._managed_selection = True
             label._has_document_selection = lambda: bool(self.selection)
             label.set_interaction_mode(self.interaction_mode)
+            label.set_direct_textbox_mode(self.direct_textbox_mode)
+            label.textbox_place_requested.connect(self.open_inline_textbox)
+            label.form_checkbox_toggled.connect(self._toggle_form_checkbox)
+            label.form_field_edit_requested.connect(self._open_inline_form_editor)
+            label.ink_stroke_finished.connect(self.add_ink_stroke)
+            label.set_ink_draw_mode(self.ink_draw_mode)
             label.double_clicked.connect(self._clicked)
             label.selected.connect(self._set_selection)
             label.drag_started.connect(self._on_page_drag_started)
@@ -2002,6 +2530,10 @@ class DocumentTab(QWidget):
             return
 
         self._apply_multipage_selection(anc_page, anc_pt, target_page, target_pt)
+        if self.highlighter_mode and self.selection:
+            self.stage_highlight_selection()
+            self.hide_floating_bar()
+            return
         if self.selection:
             anchor_page = self._selection_end_page if self._selection_end_page is not None else self.selection[0]
             self._show_floating_bar_for_page(anchor_page)
@@ -2204,6 +2736,11 @@ class DocumentTab(QWidget):
         self.scroll.verticalScrollBar().setValue(max(0, scroll_pos))
         self._schedule_visible()
         self.show_search_hits()
+        if hasattr(self, "search_results_list") and 0 <= index < self.search_results_list.count():
+            self.search_results_list.blockSignals(True)
+            self.search_results_list.setCurrentRow(index)
+            self.search_results_list.scrollToItem(self.search_results_list.item(index))
+            self.search_results_list.blockSignals(False)
 
     def set_speech_highlight(self, page_index, rects):
         for i, label in enumerate(self.page_labels):
@@ -2312,6 +2849,399 @@ class DocumentTab(QWidget):
             self.redaction_preview_btn.blockSignals(False)
             self.redaction_bar.hide()
         self.redaction_marks_changed.emit(total)
+        self._emit_dirty_if_changed()
+
+    def set_highlighter_color(self, color: str):
+        from pro_tools import HIGHLIGHT_PALETTE
+        if color not in HIGHLIGHT_PALETTE:
+            color = "yellow"
+        self.highlighter_color = color
+        for key, btn in self._highlight_swatch_btns.items():
+            btn.blockSignals(True)
+            btn.setChecked(key == color)
+            btn.blockSignals(False)
+
+    def set_highlighter_mode(self, enabled: bool, color: str | None = None):
+        if color is not None:
+            self.set_highlighter_color(color)
+        self.highlighter_mode = bool(enabled)
+        if self.highlighter_mode:
+            self.hide_floating_bar()
+        self._sync_highlighter_overlays()
+
+    def pending_highlight_count(self) -> int:
+        return sum(len(items) for items in self.pending_highlights.values())
+
+    def pending_highlights_map(self) -> dict[int, list[dict]]:
+        return {
+            int(p): [{"rect": tuple(it["rect"]), "color": it["rgb"]} for it in items]
+            for p, items in sorted(self.pending_highlights.items())
+            if items
+        }
+
+    def stage_highlight_selection(self) -> int:
+        """Stage current drag selection rects into pending_highlights using active swatch color."""
+        from pro_tools import HIGHLIGHT_PALETTE
+        if not self.selection:
+            return 0
+        rgb = HIGHLIGHT_PALETTE.get(self.highlighter_color, HIGHLIGHT_PALETTE["yellow"])
+        pages = self.selection_pages or {}
+        if len(pages) > 1:
+            page_rects = {int(p): list(pr[1]) for p, pr in pages.items() if pr and pr[1]}
+        else:
+            page_idx, _text, payload = self.selection
+            rects = payload[1] if payload and len(payload) > 1 else []
+            page_rects = {int(page_idx): list(rects)} if rects else {}
+        added: list[tuple[int, dict]] = []
+        for p_idx, rects in page_rects.items():
+            bucket = self.pending_highlights.setdefault(p_idx, [])
+            for r in rects:
+                item = {"rect": tuple(float(v) for v in r), "color": self.highlighter_color, "rgb": rgb}
+                bucket.append(item)
+                added.append((p_idx, item))
+        if added:
+            self._highlight_history.append(added)
+            self.clear_selection()
+            self._sync_highlighter_overlays()
+        return len(added)
+
+    def undo_last_staged_highlight(self) -> bool:
+        if not self._highlight_history:
+            return False
+        batch = self._highlight_history.pop()
+        for p_idx, item in reversed(batch):
+            bucket = self.pending_highlights.get(p_idx)
+            if bucket and item in bucket:
+                bucket.remove(item)
+            if not bucket:
+                self.pending_highlights.pop(p_idx, None)
+        self._sync_highlighter_overlays()
+        return True
+
+    def clear_staged_highlights(self):
+        self.pending_highlights.clear()
+        self._highlight_history.clear()
+        self._sync_highlighter_overlays()
+
+    def _sync_highlighter_overlays(self):
+        for i, label in enumerate(self.page_labels):
+            label.pending_highlights = list(self.pending_highlights.get(i, ()))
+            label.update()
+        total = self.pending_highlight_count()
+        if self.highlighter_mode or total > 0:
+            if total > 0:
+                self.highlighter_bar_label.setText(f"{tr('Vurgulayıcı etkin')} ({total})")
+            else:
+                self.highlighter_bar_label.setText(tr("Metni sürükleyerek art arda vurgulayın"))
+            self.hl_undo_btn.setEnabled(bool(self._highlight_history))
+            self.hl_save_btn.setEnabled(total > 0)
+            self.hl_clear_btn.setEnabled(total > 0)
+            self.highlighter_bar.show()
+        else:
+            self.highlighter_bar.hide()
+        self._emit_dirty_if_changed()
+
+    # ---- Stage 3: Canvas-native direct text box & inline form editing ----
+
+    def set_direct_textbox_mode(self, enabled: bool):
+        self.direct_textbox_mode = bool(enabled)
+        for label in self.page_labels:
+            label.set_direct_textbox_mode(self.direct_textbox_mode)
+            label._suppress_form_click = self.direct_textbox_mode
+
+    def open_inline_textbox(self, page_index: int, pdf_x: float, pdf_y: float):
+        if not (0 <= page_index < len(self.page_labels)):
+            return
+        if self._active_textbox_overlay is not None:
+            try:
+                self._active_textbox_overlay._cancel()
+            except RuntimeError:
+                pass
+            self._active_textbox_overlay = None
+        page_label = self.page_labels[page_index]
+        page_size = self.page_sizes[page_index]
+        overlay = InlineTextBoxOverlay(page_index, (pdf_x, pdf_y), page_size, parent=page_label)
+        px = max(4, min(max(4, page_label.width() - overlay.width() - 4), int(pdf_x * page_label.zoom)))
+        py = max(4, min(max(4, page_label.height() - overlay.height() - 4), int(pdf_y * page_label.zoom)))
+        overlay.move(px, py)
+        overlay.committed.connect(self._on_inline_textbox_committed)
+        overlay.cancelled.connect(self._clear_inline_textbox_ref)
+        self._active_textbox_overlay = overlay
+        overlay.show()
+        overlay.raise_()
+        overlay.editor.setFocus()
+
+    def _clear_inline_textbox_ref(self):
+        self._active_textbox_overlay = None
+
+    def _on_inline_textbox_committed(self, page_index: int, rect: tuple, text: str, fontsize: int, rgb: tuple):
+        self._active_textbox_overlay = None
+        self.direct_textbox_committed.emit(page_index, rect, text, fontsize, rgb)
+
+    def page_form_fields(self, index: int) -> list[dict]:
+        """Return editable PDF form widgets ordered naturally top-to-bottom, left-to-right."""
+        if index not in self._form_fields_cache:
+            items: list[dict] = []
+            try:
+                with fitz.open(self.path) as doc:
+                    if doc.needs_pass and not doc.authenticate(self.password or ""):
+                        self._form_fields_cache[index] = []
+                        return []
+                    if 0 <= index < len(doc):
+                        page = doc[index]
+                        editable = {
+                            fitz.PDF_WIDGET_TYPE_TEXT,
+                            fitz.PDF_WIDGET_TYPE_CHECKBOX,
+                            fitz.PDF_WIDGET_TYPE_COMBOBOX,
+                            fitz.PDF_WIDGET_TYPE_LISTBOX,
+                        }
+                        for w in (page.widgets() or ()):
+                            if w.field_type not in editable:
+                                continue
+                            if getattr(w, "field_flags", 0) & fitz.PDF_FIELD_IS_READ_ONLY:
+                                continue
+                            rect = tuple(float(v) for v in w.rect)
+                            if w.field_type == fitz.PDF_WIDGET_TYPE_CHECKBOX:
+                                val = str(w.field_value or "").lower() not in ("", "off", "0", "false")
+                            else:
+                                val = str(w.field_value or "")
+                            items.append({
+                                "page": index,
+                                "xref": int(w.xref),
+                                "name": str(w.field_name or ""),
+                                "type": int(w.field_type),
+                                "value": val,
+                                "rect": rect,
+                                "choices": list(w.choice_values or []),
+                                "maxlen": int(w.text_maxlen or 0),
+                            })
+            except Exception:
+                items = []
+            items.sort(key=lambda f: (round(f["rect"][1] / 6.0), f["rect"][0]))
+            self._form_fields_cache[index] = items
+        return self._form_fields_cache[index]
+
+    def pending_form_updates_list(self) -> list[dict]:
+        return list(self.pending_form_updates.values())
+
+    def clear_pending_form_updates(self):
+        self._close_inline_form_editor(commit=False)
+        self.pending_form_updates.clear()
+        self._sync_form_overlays()
+
+    def _toggle_form_checkbox(self, page_index: int, field: dict):
+        key = (int(page_index), int(field["xref"]))
+        cur = self.pending_form_updates[key]["value"] if key in self.pending_form_updates else bool(field["value"])
+        new_val = not bool(cur)
+        self.pending_form_updates[key] = {
+            "page": int(page_index),
+            "xref": int(field["xref"]),
+            "name": str(field["name"]),
+            "value": bool(new_val),
+        }
+        self._sync_form_overlays()
+
+    def _open_inline_form_editor(self, page_index: int, field: dict):
+        self._close_inline_form_editor(commit=True)
+        if not (0 <= page_index < len(self.page_labels)):
+            return
+        page_label = self.page_labels[page_index]
+        key = (int(page_index), int(field["xref"]))
+        current_val = self.pending_form_updates[key]["value"] if key in self.pending_form_updates else field["value"]
+        x0, y0, x1, y1 = field["rect"]
+        rx, ry = int(x0 * page_label.zoom), int(y0 * page_label.zoom)
+        rw = max(60, int((x1 - x0) * page_label.zoom))
+        rh = max(24, int((y1 - y0) * page_label.zoom))
+
+        if field["type"] in (fitz.PDF_WIDGET_TYPE_COMBOBOX, fitz.PDF_WIDGET_TYPE_LISTBOX) and field["choices"]:
+            editor = QComboBox(page_label)
+            editor.addItems([str(c) for c in field["choices"]])
+            idx = editor.findText(str(current_val))
+            if idx >= 0:
+                editor.setCurrentIndex(idx)
+        else:
+            editor = QLineEdit(page_label)
+            editor.setText(str(current_val))
+            if field["maxlen"] > 0:
+                editor.setMaxLength(field["maxlen"])
+            editor.returnPressed.connect(lambda: self._close_inline_form_editor(commit=True))
+
+        editor.setGeometry(rx, ry, rw, rh)
+        editor.installEventFilter(self)
+        self._active_form_editor = editor
+        self._active_form_meta = (int(page_index), field)
+        editor.show()
+        editor.raise_()
+        editor.setFocus()
+        if isinstance(editor, QLineEdit):
+            editor.selectAll()
+
+    def _close_inline_form_editor(self, *, commit: bool):
+        editor = self._active_form_editor
+        meta = self._active_form_meta
+        self._active_form_editor = None
+        self._active_form_meta = None
+        if editor is None or meta is None:
+            return
+        page_index, field = meta
+        if commit:
+            val = editor.currentText() if isinstance(editor, QComboBox) else editor.text()
+            key = (int(page_index), int(field["xref"]))
+            self.pending_form_updates[key] = {
+                "page": int(page_index),
+                "xref": int(field["xref"]),
+                "name": str(field["name"]),
+                "value": str(val),
+            }
+        try:
+            editor.removeEventFilter(self)
+            editor.hide()
+            editor.deleteLater()
+        except RuntimeError:
+            pass
+        if commit:
+            self._sync_form_overlays()
+
+    def _advance_inline_form_field(self, step: int):
+        meta = self._active_form_meta
+        if meta is None:
+            return
+        page_index, cur_field = meta
+        fields = [
+            f for f in self.page_form_fields(page_index)
+            if f["type"] != fitz.PDF_WIDGET_TYPE_CHECKBOX
+        ]
+        if not fields:
+            self._close_inline_form_editor(commit=True)
+            return
+        cur_xref = int(cur_field["xref"])
+        idx = next((i for i, f in enumerate(fields) if int(f["xref"]) == cur_xref), 0)
+        next_field = fields[(idx + step) % len(fields)]
+        self._close_inline_form_editor(commit=True)
+        self._open_inline_form_editor(page_index, next_field)
+
+    def eventFilter(self, obj, event):
+        if obj is self._active_form_editor and event.type() == QEvent.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Tab:
+                self._advance_inline_form_field(1)
+                return True
+            if event.key() == Qt.Key.Key_Backtab:
+                self._advance_inline_form_field(-1)
+                return True
+            if event.key() == Qt.Key.Key_Escape:
+                self._close_inline_form_editor(commit=False)
+                return True
+        return super().eventFilter(obj, event)
+
+    def _sync_form_overlays(self):
+        for i, label in enumerate(self.page_labels):
+            label.pending_form_values = {
+                xref: data["value"]
+                for (p, xref), data in self.pending_form_updates.items()
+                if p == i
+            }
+            label.update()
+        total = len(self.pending_form_updates)
+        if total > 0:
+            self.form_edit_bar_label.setText(f"{tr('Form düzenlendi')} ({total} {tr('alan')})")
+            self.form_edit_bar.show()
+        else:
+            self.form_edit_bar.hide()
+        self._emit_dirty_if_changed()
+
+    # ---- Freehand ink drawing mode ----
+
+    def set_ink_color(self, color: str):
+        from pro_tools import INK_PALETTE
+        if color not in INK_PALETTE:
+            color = "red"
+        self.ink_color = color
+        rgb = INK_PALETTE[color]
+        for key, btn in self._ink_swatch_btns.items():
+            btn.blockSignals(True)
+            btn.setChecked(key == color)
+            btn.blockSignals(False)
+        for label in self.page_labels:
+            label.ink_color_rgb = rgb
+
+    def set_ink_width(self, width: float):
+        self.ink_width = max(0.5, min(16.0, float(width)))
+        for label in self.page_labels:
+            label.ink_width = self.ink_width
+
+    def set_ink_draw_mode(self, enabled: bool):
+        from pro_tools import INK_PALETTE
+        self.ink_draw_mode = bool(enabled)
+        rgb = INK_PALETTE.get(self.ink_color, INK_PALETTE["red"])
+        for label in self.page_labels:
+            label.ink_color_rgb = rgb
+            label.ink_width = self.ink_width
+            label.set_ink_draw_mode(self.ink_draw_mode)
+            label._suppress_form_click = self.ink_draw_mode or self.direct_textbox_mode
+        if self.ink_draw_mode:
+            self.hide_floating_bar()
+        self._sync_ink_overlays()
+
+    def pending_ink_count(self) -> int:
+        return sum(len(items) for items in self.pending_ink.values())
+
+    def pending_ink_map(self) -> dict[int, list[dict]]:
+        return {
+            int(p): [
+                {"points": list(it["points"]), "color": it["rgb"], "width": it["width"], "opacity": 1.0}
+                for it in items
+            ]
+            for p, items in sorted(self.pending_ink.items())
+            if items
+        }
+
+    def add_ink_stroke(self, page_index: int, points: list):
+        from pro_tools import INK_PALETTE
+        if len(points) < 2:
+            return
+        rgb = INK_PALETTE.get(self.ink_color, INK_PALETTE["red"])
+        stroke = {
+            "points": [(float(p[0]), float(p[1])) for p in points],
+            "color": self.ink_color,
+            "rgb": rgb,
+            "width": float(self.ink_width),
+        }
+        self.pending_ink.setdefault(int(page_index), []).append(stroke)
+        self._ink_history.append((int(page_index), stroke))
+        self._sync_ink_overlays()
+
+    def undo_last_ink_stroke(self) -> bool:
+        if not self._ink_history:
+            return False
+        p_idx, stroke = self._ink_history.pop()
+        bucket = self.pending_ink.get(p_idx)
+        if bucket and stroke in bucket:
+            bucket.remove(stroke)
+        if not bucket:
+            self.pending_ink.pop(p_idx, None)
+        self._sync_ink_overlays()
+        return True
+
+    def clear_staged_ink(self):
+        self.pending_ink.clear()
+        self._ink_history.clear()
+        self._sync_ink_overlays()
+
+    def _sync_ink_overlays(self):
+        for i, label in enumerate(self.page_labels):
+            label.pending_ink_strokes = list(self.pending_ink.get(i, ()))
+            label.update()
+        total = self.pending_ink_count()
+        if self.ink_draw_mode or total > 0:
+            self.ink_bar_label.setText(
+                f"{tr('Serbest çizim kalemi')} ({total})" if total > 0 else tr("Sayfa üzerinde sürükleyerek çizin")
+            )
+            self.ink_undo_btn.setEnabled(bool(self._ink_history))
+            self.ink_save_btn.setEnabled(total > 0)
+            self.ink_clear_btn.setEnabled(total > 0)
+            self.ink_bar.show()
+        else:
+            self.ink_bar.hide()
         self._emit_dirty_if_changed()
 
     def render(self):

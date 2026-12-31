@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
 )
 from original_icons import ALIASES as _SECTION_ALIASES, section_icon
 from ui_languages import tr
-from ui_theme import STYLE, command_icon
+from ui_theme import STYLE, command_icon, dialog_stylesheet
 
 
 @dataclass(frozen=True)
@@ -76,6 +76,11 @@ TOOLS = (
     Tool("audiobook","Özelleştir ve oku","Sesli Kitap (MP3/WAV)","Belge sayfalarını çok dilli MP3 (Neural) veya çevrimdışı WAV sesli kitaba dönüştür","export_audiobook_dialog"),
     Tool("fullscreen","Özelleştir ve oku","Tam ekran","Belgeyi tam ekranda sun","toggle_fullscreen"),
     Tool("command_palette","Özelleştir ve oku","Komut Paleti (Ctrl+Shift+P)","Tüm araçlara, iş akışlarına ve son belgelere klavyeden anında erişin","show_command_palette"),
+    Tool("prompt_cmd","Özelleştir ve oku","Doğal Dil Komut Asistanı (Ctrl+J)","%100 yerel Türkçe/İngilizce doğal dil komutlarıyla PDF işlemlerini başlatın","prompt_command_dialog"),
+    Tool("ink_draw","İncele ve paylaş","Serbest çizim kalemi (Ctrl+Shift+D)","Sayfa üzerine doğrudan serbest elle çizim ve imza eskizi ekleyin","toggle_ink_draw_mode"),
+    Tool("colorize_pdf","Oluştur ve düzenle","Renk dönüşümü (Gri / Mürekkep Tasarrufu)","Aranabilir metni koruyarak gri tonlama, mürekkep tasarrufu veya sepya PDF üretin","colorize_pdf_dialog"),
+    Tool("qr_stamp","Koru ve incele","QR kod / Doğrulama damgası","Vektörel QR kod veya SHA-256 belge bütünlük doğrulama damgası ekleyin","qr_stamp_dialog"),
+    Tool("accessibility","Koru ve incele","Erişilebilirlik denetimi (PDF/UA)","ISO 14289-1 denetimi ve tek tıkla güvenli erişilebilirlik iyileştirmesi","accessibility_audit_dialog"),
     Tool("playbook","Özelleştir ve oku","Niş İş Akışları (Playbook)","Sözleşme denetimi, KVKK, akademik AI ve teknik teslimat iş akışlarını çalıştırın","open_playbook_dialog"),
     Tool("license","Özelleştir ve oku","Lisans ve paketler","Free ve Pro Desktop paketleri; yerel lisans etkinleştirme","show_license"),
     Tool("preferences","Özelleştir ve oku","Tercihler","Görünüm, okuma, dil ve belge tercihleri","show_preferences"),
@@ -87,7 +92,11 @@ class ToolCenter(QDialog):
         super().__init__(owner)
         self.owner, self.settings = owner, settings
         self.setWindowTitle("Quantoria • Araçlar merkezi")
-        self.setStyleSheet(STYLE + "QDialog { background:#f3f5fa; }")
+        self.setStyleSheet(dialog_stylesheet(
+            owner,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(1080, 740)
         try:
             saved = json.loads(settings.value("tools/favorites", "[]"))

@@ -71,6 +71,132 @@ def annotate_selection(source: str, output: str, page_index: int, rects, mode: s
         doc.close()
 
 
+HIGHLIGHT_PALETTE: dict[str, tuple[float, float, float]] = {
+    "yellow": (1.0, 0.92, 0.25),
+    "green": (0.53, 0.94, 0.67),
+    "pink": (0.98, 0.66, 0.83),
+    "blue": (0.58, 0.77, 0.99),
+}
+
+INK_PALETTE: dict[str, tuple[float, float, float]] = {
+    "red": (0.86, 0.15, 0.15),
+    "blue": (0.15, 0.39, 0.92),
+    "black": (0.09, 0.11, 0.16),
+    "green": (0.09, 0.64, 0.29),
+}
+
+
+def apply_ink_drawings(
+    source: str,
+    output: str,
+    page_strokes_map: dict,
+    *,
+    password: str | None = None,
+    author: str = "",
+):
+    """Apply staged freehand ink strokes as native PDF Ink annotations atomically."""
+    import fitz
+    from annotation_manager import ensure_annot_nm, pdf_timestamp
+
+    cleaned: dict[int, list[dict]] = {}
+    for p_key, strokes in (page_strokes_map or {}).items():
+        p_idx = int(p_key)
+        bucket = []
+        for s in strokes or ():
+            raw_pts = s.get("points") or ()
+            pts = [(float(p[0]), float(p[1])) for p in raw_pts if len(p) >= 2]
+            if len(pts) < 2:
+                continue
+            col = s.get("color", "red")
+            rgb = INK_PALETTE.get(col, INK_PALETTE["red"]) if isinstance(col, str) else tuple(float(c) for c in col[:3])
+            width = max(0.5, min(20.0, float(s.get("width", 2.5))))
+            opacity = max(0.1, min(1.0, float(s.get("opacity", 1.0))))
+            bucket.append({"points": pts, "rgb": rgb, "width": width, "opacity": opacity})
+        if bucket:
+            cleaned[p_idx] = bucket
+    if not cleaned:
+        raise ValueError("Kaydedilecek çizim bulunamadı.")
+
+    doc = _document(source, password)
+    try:
+        ts = pdf_timestamp()
+        for page_index, strokes in sorted(cleaned.items()):
+            if not 0 <= page_index < len(doc):
+                raise ValueError("Sayfa numarası geçersiz.")
+            page = doc[page_index]
+            for s in strokes:
+                annot = page.add_ink_annot([s["points"]])
+                annot.set_colors(stroke=s["rgb"])
+                annot.set_border(width=s["width"])
+                annot.set_opacity(s["opacity"])
+                info = {"creationDate": ts, "modDate": ts}
+                if author:
+                    info["title"] = author
+                annot.set_info(info)
+                annot.update()
+                ensure_annot_nm(doc, annot.xref)
+        return _write(doc, source, output)
+    finally:
+        doc.close()
+
+
+def apply_colored_highlights(
+    source: str,
+    output: str,
+    page_items_map: dict,
+    *,
+    password: str | None = None,
+    author: str = "",
+):
+    """Apply staged multi-color highlight annotations across multiple pages in one atomic save."""
+    import fitz
+    from annotation_manager import ensure_annot_nm, pdf_timestamp
+
+    cleaned: dict[int, list[tuple[tuple[float, float, float, float], tuple[float, float, float]]]] = {}
+    for p_key, items in (page_items_map or {}).items():
+        p_idx = int(p_key)
+        bucket = []
+        for item in items or ():
+            if isinstance(item, dict):
+                rect = item.get("rect")
+                col = item.get("color", "yellow")
+            else:
+                rect, col = item
+            if isinstance(col, str):
+                rgb = HIGHLIGHT_PALETTE.get(col, HIGHLIGHT_PALETTE["yellow"])
+            else:
+                rgb = tuple(float(c) for c in col[:3])
+            if rect and len(rect) == 4:
+                bucket.append((tuple(float(v) for v in rect), rgb))
+        if bucket:
+            cleaned[p_idx] = bucket
+    if not cleaned:
+        raise ValueError("Kaydedilecek vurgu bulunamadı.")
+
+    doc = _document(source, password)
+    try:
+        ts = pdf_timestamp()
+        for page_index, entries in sorted(cleaned.items()):
+            if not 0 <= page_index < len(doc):
+                raise ValueError("Sayfa numarası geçersiz.")
+            page = doc[page_index]
+            for rect_t, rgb in entries:
+                rect = fitz.Rect(*rect_t)
+                if rect.is_empty or not page.rect.intersects(rect):
+                    continue
+                annot = page.add_highlight_annot(rect)
+                info = {"creationDate": ts, "modDate": ts}
+                if author:
+                    info["title"] = author
+                annot.set_info(info)
+                annot.set_colors(stroke=rgb)
+                annot.update()
+                ensure_annot_nm(doc, annot.xref)
+        return _write(doc, source, output)
+    finally:
+        doc.close()
+
+
 def _word_is_selected(word_rect, selected_rects) -> bool:
     """Return True if a word bbox belongs to the user's selected region."""
     import fitz

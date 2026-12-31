@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 from pathlib import Path
 from document_audit import AuditReport, LIMITATIONS, audit_steps, export_audit
+from ui_theme import dialog_stylesheet, is_dark_parent
 
 
 class AuditDialog(QDialog):
@@ -21,10 +22,16 @@ class AuditDialog(QDialog):
         self.report = None
         self.steps = None
         self.setWindowTitle("Quantoria • Belge Otopsisi")
+        self.setStyleSheet(dialog_stylesheet(
+            parent,
+            extra_light="QDialog { background:#f3f5fa; }",
+            extra_dark="QDialog { background:#0f172a; }",
+        ))
         self.resize(960, 660)
         layout = QVBoxLayout(self)
         title = QLabel("PAYLAŞMADAN ÖNCE BELGENİZİ İNCELEYİN")
-        title.setStyleSheet("font-size:19px; font-weight:700; color:#163e78;")
+        title_color = "#93c5fd" if is_dark_parent(parent) else "#163e78"
+        title.setStyleSheet(f"font-size:19px; font-weight:700; color:{title_color};")
         layout.addWidget(title)
         subtitle = QLabel("Yerel inceleme • Orijinal dosya korunur • Bulgular doğrulanacak adaylardır")
         subtitle.setWordWrap(True)
